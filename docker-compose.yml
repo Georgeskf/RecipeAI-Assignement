@@ -1,0 +1,93 @@
+# Start everything:     docker compose up --build
+# Scale the workers:    docker compose up -d --scale worker=4
+#
+# Every setting comes from environment variables. Values can be put in a .env file
+# (see .env.example); the defaults after ":-" are for local development only.
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:-scraper}:${POSTGRES_PASSWORD:-scraper}@postgres:5432/${POSTGRES_DB:-scraper}
+  REDIS_URL: redis://redis:6379/0
+  BROKER_URL: amqp://${RABBITMQ_USER:-scraper}:${RABBITMQ_PASSWORD:-scraper}@rabbitmq:5672//
+  CRAWLER_NAME: ${CRAWLER_NAME:-RecipeAIBot}
+  CRAWLER_CONTACT: ${CRAWLER_CONTACT:-your.email@example.com}
+  CRAWLER_INFO_URL: ${CRAWLER_INFO_URL:-https://github.com/Georgeskf/RecipeAI-Assignement}
+  FETCH_TIMEOUT_S: ${FETCH_TIMEOUT_S:-20}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+x-app-image: &app-image
+  build: { context: ., dockerfile: docker/Dockerfile }
+  image: recipeai-app
+  pull_policy: build          # always built from this repo, never pulled from Docker Hub
+
+services:
+  # ------------------------------------------------------------------ infrastructure
+  postgres:                   # documents, versions, links, full-text index
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-scraper}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scraper}
+      POSTGRES_DB: ${POSTGRES_DB:-scraper}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    ports: ["${POSTGRES_HOST_PORT:-5433}:5432"]   # 5433 on the host avoids clashing with a local Postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scraper} -d ${POSTGRES_DB:-scraper}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:                      # shared state for all workers: seen-set, rate limiter, robots.txt cache
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:                   # job queue between the API and the workers
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-scraper}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-scraper}
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    ports: ["15672:15672"]    # management UI: http://localhost:15672
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  # ------------------------------------------------------------------ application
+  api:
+    <<: *app-image
+    environment: *app-env
+    ports: ["8000:8000"]      # http://localhost:8000/health and /docs
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    # No container_name and no published ports, so `--scale worker=N` can start N copies.
+    <<: *app-image
+    command: ["sh", "-c", "exec celery -A scraper.worker.celery_app worker --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]
+    environment: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    init: true                # forwards signals and reaps child processes
+    stop_grace_period: 30s    # warm shutdown: finish the current job before stopping
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
