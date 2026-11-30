@@ -1,0 +1,17 @@
+[project]
+name = "recipeai-scraper"
+version = "0.1.0"
+description = "Distributed, fault-tolerant recipe crawler (Phase 1)"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008"]   # FastAPI uses function calls in default arguments (Depends)
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

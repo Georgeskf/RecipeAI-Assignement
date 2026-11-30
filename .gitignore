@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Secrets: only .env.example is committed
+.env
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Local data
+dump.rdb
+exports/
