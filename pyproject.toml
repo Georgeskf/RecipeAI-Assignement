@@ -15,3 +15,7 @@ ignore = ["B008"]   # FastAPI uses function calls in default arguments (Depends)
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+filterwarnings = [
+    # harmless warning inside BeautifulSoup's lxml builder
+    "ignore:The 'strip_cdata' option:DeprecationWarning",
+]
