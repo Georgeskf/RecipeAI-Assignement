@@ -12,6 +12,9 @@ target-version = "py312"
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["B008"]   # FastAPI uses function calls in default arguments (Depends)
 
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]   # long literal test inputs are clearer on one line
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
