@@ -50,3 +50,11 @@ RUN chown -R pwuser /app
 USER pwuser
 
 CMD ["sh", "-c", "exec celery -A scraper.worker.celery_app worker -Q crawl,maintenance --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]
+
+# ------------------------------------------------------------------ autoscaler (bonus)
+# The official Docker CLI image (with the compose plugin) + Python for the small scaling loop.
+FROM docker:27-cli AS autoscaler
+RUN apk add --no-cache python3
+WORKDIR /app
+COPY scraper/__init__.py scraper/autoscaler.py ./scraper/
+CMD ["python3", "-m", "scraper.autoscaler"]

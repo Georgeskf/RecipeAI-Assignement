@@ -119,6 +119,28 @@ services:
     ports: ["8080:8080"]
     restart: unless-stopped
 
+  # ------------------------------------------------------------------ bonus: autoscaling
+  # docker compose --profile autoscale up -d
+  autoscaler:
+    build: { context: ., dockerfile: docker/Dockerfile, target: autoscaler }
+    image: recipeai-autoscaler
+    pull_policy: build
+    profiles: ["autoscale"]
+    environment:
+      RABBITMQ_API_URL: http://${RABBITMQ_USER:-scraper}:${RABBITMQ_PASSWORD:-scraper}@rabbitmq:15672/api
+      AUTOSCALE_MIN: ${AUTOSCALE_MIN:-1}
+      AUTOSCALE_MAX: ${AUTOSCALE_MAX:-6}
+      AUTOSCALE_TASKS_PER_WORKER: ${AUTOSCALE_TASKS_PER_WORKER:-25}
+      AUTOSCALE_INTERVAL_S: ${AUTOSCALE_INTERVAL_S:-10}
+      AUTOSCALE_COOLDOWN_S: ${AUTOSCALE_COOLDOWN_S:-60}
+      PROJECT_DIR: /project
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # to start and stop worker containers
+      - .:/project:ro                               # docker-compose.yml and .env, read-only
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    restart: unless-stopped
+
 # Named differently from the earlier RecipeAI project (pgdata, ...) so the two never share data.
 volumes:
   postgres-data:
