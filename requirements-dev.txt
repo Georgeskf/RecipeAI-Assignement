@@ -2,3 +2,4 @@
 -r requirements.txt
 pytest==8.3.3
 ruff==0.7.4
+fakeredis[lua]==2.26.1   # in-memory Redis (with Lua scripting) so tests need no Redis server

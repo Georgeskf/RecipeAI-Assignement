@@ -76,3 +76,20 @@ def test_domain_scope():
     assert is_allowed_domain("https://www.foodhero.org/x", ["foodhero.org"])         # subdomain
     assert not is_allowed_domain("https://en.wikipedia.org/wiki/x", ["en.wikibooks.org"])
     assert not is_allowed_domain("https://evilfoodhero.org/x", ["foodhero.org"])     # not a subdomain
+
+
+def test_keep_fragment_for_single_page_apps():
+    url = "https://www.reciperadar.com/#search&action=search&include=chickpea&page=2"
+    assert normalize_url(url) == "https://www.reciperadar.com/"                   # default: fragment dropped
+    assert normalize_url(url, keep_fragment=True) == url                         # SPA routing kept
+    # an in-page anchor alone is still not a new page
+    assert normalize_url("#top") is None
+    assert normalize_url("#search&page=3", "https://www.reciperadar.com/", keep_fragment=True) == (
+        "https://www.reciperadar.com/#search&page=3"
+    )
+
+
+def test_drop_site_specific_params():
+    url = "https://eatfresh.org/find-a-recipe/page/2/?tab=recipes"
+    assert normalize_url(url) == url
+    assert normalize_url(url, drop_params=["tab"]) == "https://eatfresh.org/find-a-recipe/page/2/"

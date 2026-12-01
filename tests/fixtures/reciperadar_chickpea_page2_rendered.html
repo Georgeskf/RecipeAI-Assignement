@@ -1,0 +1,573 @@
+<!DOCTYPE html><html lang="en" class="tablesaw-enhanced"><head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="base-uri 'none'; default-src 'self'; form-action 'self'; img-src 'self' data:; media-src 'none'; object-src 'none'; script-src 'self' 'sha512-S1MjWcGJkwTWrwHk4BWTL877CfirE0NOxFOYsc7g75ZGxbxQ6UAb8MRKPFwQwC05cumGBy2fENGySsrQaWICdA==' 'sha512-ag6E6w6elvwkp7s1XATLwAvf0ihKgdHeQF11V08snt5I2x3hbT6+nnzvwFzv749X08HdaOVHNDGKghwcXDVd7w==' 'sha512-b1/69QxIZjbBaSfnpca4ABfmMOsqgomQQjxUn4UE/MDovROSGMLceDg1reWUWiZj75sMFHCw0+iVOLJqcaPYiA==' 'sha512-sclvMGNzq9f0uABEjblh0IBZfprl6E0P6hCmFsloTX49pF8B3VN7WAWlbPUFb13btZ3vic/VbTkmJbzARPNo4Q==' ; style-src 'self' 'unsafe-inline';">
+    <!--
+    <meta http-equiv="X-Frame-Options" content="SAMEORIGIN" />
+    -->
+    <meta name="description" content="RecipeRadar - search recipes by ingredients">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta name="robots" content="noml">
+    <meta name="theme-color" content="#07f">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link data-integrity="sha512-FDnIW0ygZgEOjSEQgsAo9VNe/KByD7Yzhdwz5RECl6rZTln7kuqud7Gbv/GbHk7XJCJwsoaPhKuGJqgaBbryIA==" crossorigin="anonymous" href="favicon.ico" rel="icon">
+    <link data-integrity="sha512-W8/inL90S6RVwBzihB437BKwHzSMwpdSuuUJL0anjCO+RI0O6pAbBtFUobtsRiruSi57cInHSwts9ySQrbnBIA==" crossorigin="anonymous" href="reciperadar.webmanifest" rel="manifest">
+    <link integrity="sha512-QpbIvtp5sZF8LSp2u9J3YeWiVQK1c16l5hSyO/BvvdmHtGJc3MWzXwpP5sgqWsEVc/wtoY3QThwOgz9eKgibIw==" crossorigin="anonymous" href="app.6b4a5da081b2c982ed2d.css" rel="stylesheet">
+    <link integrity="sha512-oNKwtY6lTQ6K4ic5iPCdq3QRT2DYo70no3SiCq2V0Bugh6/d1HurJtxAZ1I4CDHgpLjZ4gw6+1AViUhl7M0JJg==" crossorigin="anonymous" href="feedback.b32d419c92dc398ffa0c.css" rel="stylesheet">
+    <title>RecipeRadar - search recipes by ingredients</title>
+  </head>
+  <body>
+
+    <header class="navbar navbar-expand navbar-dark flex-column sticky-top">
+      <div class="container-fluid row menu">
+        <ul class="navbar-nav m-auto">
+          <li class="nav-item">
+            <a class="nav-link active" href="#search" data-i18n="[html]navigation:search">Recipe Search</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="#explore"><span data-i18n="[html]navigation:explore">Recipe Explorer</span><span class="explore notification">beta</span></a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="#starred-recipes" data-i18n="[html]navigation:starred">Starred Recipes</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="#meal-planner"><span data-i18n="[html]navigation:meal-planner">Meal Planner</span><span class="meal-planner notification collapse" style="display: none;"></span></a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" href="#shopping-list"><span data-i18n="[html]navigation:shopping-list">Shopping List</span><span class="shopping-list notification collapse" style="display: none;"></span></a>
+          </li>
+        </ul>
+      </div>
+    </header>
+
+    <main>
+
+      <div id="search" class="container" style="">
+        <div class="card-deck mb-4 pt-3">
+          <form class="card" style="display: block;">
+            <div class="card-body row">
+              <div class="col">
+                <div class="prompt include" data-i18n="[html]search:prompt-get-started">To begin, enter the ingredients you have nearby.</div>
+                <div>
+                  <ruby>⧁<rt data-i18n="search:include"></rt></ruby>
+                  <select id="include" data-i18n="[aria-label]search:prompt-get-started" multiple="" data-select2-id="select2-data-include" tabindex="-1" class="select2-hidden-accessible" aria-hidden="true" aria-label="To begin, enter the ingredients you have nearby."><option value="chickpea" selected="" data-select2-id="select2-data-4-hon1">chickpea</option></select><span class="select2 select2-container select2-container--default" dir="ltr" data-select2-id="select2-data-1-5ozh" style="width: 200px;"><span class="selection"><span class="select2-selection select2-selection--multiple" role="combobox" aria-haspopup="true" aria-expanded="false" tabindex="-1" aria-disabled="false" aria-label="Ingredients to include"><ul class="select2-selection__rendered" id="select2-include-container"><li class="select2-selection__choice" title="chickpea" data-select2-id="select2-data-5-j0jc"><button type="button" class="select2-selection__choice__remove" tabindex="-1" title="Remove item" aria-label="Remove item" aria-describedby="select2-include-container-choice-ij28-chickpea"><span aria-hidden="true">×</span></button><span class="select2-selection__choice__display" id="select2-include-container-choice-ij28-chickpea">chickpea</span></li></ul><span class="select2-search select2-search--inline"><textarea class="select2-search__field" type="search" tabindex="0" autocorrect="off" autocapitalize="none" spellcheck="false" role="searchbox" aria-autocomplete="list" autocomplete="off" aria-label="Ingredients to include" id="select2-include-search" aria-describedby="select2-include-container" placeholder="" style="width: 0.75em;"></textarea></span></span></span><span class="dropdown-wrapper" aria-hidden="true"></span></span>
+                </div>
+                <div class="prompt exclude" data-i18n="[html]search:prompt-exclude">Are there ingredients you do <strong>not</strong> want to cook with?</div>
+                <div>
+                  <ruby>⊝<rt data-i18n="search:exclude"></rt></ruby>
+                  <select id="exclude" data-i18n="[aria-label]search:prompt-exclude" multiple="" data-select2-id="select2-data-exclude" tabindex="-1" class="select2-hidden-accessible" aria-hidden="true" aria-label="Are there ingredients you do <strong>not</strong> want to cook with?"></select><span class="select2 select2-container select2-container--default" dir="ltr" data-select2-id="select2-data-2-gy3o" style="width: 200px;"><span class="selection"><span class="select2-selection select2-selection--multiple" role="combobox" aria-haspopup="true" aria-expanded="false" tabindex="-1" aria-disabled="false" aria-label="Ingredients to exclude"><ul class="select2-selection__rendered" id="select2-exclude-container"></ul><span class="select2-search select2-search--inline"><textarea class="select2-search__field" type="search" tabindex="0" autocorrect="off" autocapitalize="none" spellcheck="false" role="searchbox" aria-autocomplete="list" autocomplete="off" aria-label="Ingredients to exclude" id="select2-exclude-search" aria-describedby="select2-exclude-container" placeholder="e.g. mushrooms" style="width: 100%;"></textarea></span></span></span><span class="dropdown-wrapper" aria-hidden="true"></span></span>
+                </div>
+              </div>
+              <div class="col">
+                <span class="prompt dietary-properties" data-i18n="[html]search:prompt-dietary-properties">Would you like to filter based on any dietary requirements?</span>
+                <ul>
+                  <li>
+                    <input id="dairy-free" type="checkbox">
+                    <label for="dairy-free" data-i18n="dietary-properties:is_dairy_free">Dairy-free</label>
+                  </li>
+                  <li>
+                    <input id="gluten-free" type="checkbox">
+                    <label for="gluten-free" data-i18n="dietary-properties:is_gluten_free">Gluten-free</label>
+                  </li>
+                  <li>
+                    <input id="vegetarian" type="checkbox">
+                    <label for="vegetarian" data-i18n="dietary-properties:is_vegetarian">Vegetarian</label>
+                  </li>
+                  <li>
+                    <input id="vegan" type="checkbox">
+                    <label for="vegan" data-i18n="dietary-properties:is_vegan">Vegan</label>
+                  </li>
+                </ul>
+              </div>
+            </div>
+            <div class="card-footer">
+              <button class="btn btn-primary" data-i18n="[html]search:prompt-search-button" type="submit">Find recipes!</button>
+            </div>
+          </form>
+        </div>
+        <div class="refinements collapse"></div>
+        <div class="domain-facets collapse"><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="tastykitchen.com">tastykitchen.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="minimalistbaker.com">minimalistbaker.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="runningonrealfood.com">runningonrealfood.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="spainonafork.com">spainonafork.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="www.acouplecooks.com">www.acouplecooks.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="www.epicurious.com">www.epicurious.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="www.foodfanatic.com">www.foodfanatic.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="www.thevintagemixer.com">www.thevintagemixer.com</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="aislinglarkin.ie">aislinglarkin.ie</label><label class="badge bg-light rounded-pill text-dark"><input type="checkbox" checked="true" value="avocadopesto.com">avocadopesto.com</label></div>
+        <div class="recipe-list collapse" style="display: block;">
+          <div class="bootstrap-table bootstrap5">
+      <div class="fixed-table-toolbar"></div>
+      <div class="fixed-table-pagination clearfix" style=""><div class="float-left pagination-detail"><span class="pagination-info">
+      Showing 11 to 20 of 250 rows
+      </span><div class="page-list"><div class="btn-group dropdown">
+        <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+        <span class="page-size">
+        10
+        </span>
+        <span class="caret"></span>
+        </button>
+        <div class="dropdown-menu"><a class="dropdown-item active" href="#">10</a><a class="dropdown-item " href="#">25</a><a class="dropdown-item " href="#">50</a><a class="dropdown-item " href="#">100</a></div></div> rows per page</div><span><span class="sort-prompt" data-i18n="[html]search:sort-selection-prompt">Order by</span><select class="sort" aria-label="Recipe sort selection"><option data-i18n="[html]search:sort-relevance" value="relevance" selected="selected">most ingredients used</option><option data-i18n="[html]search:sort-ingredients" value="ingredients">fewest extras required</option><option data-i18n="[html]search:sort-duration" value="duration">shortest time to make</option></select></span></div><div class="float-right pagination"><ul class="pagination"><li class="page-item page-pre"><a class="page-link" aria-label="previous page" href="javascript:void(0)">‹</a></li><li class="page-item"><a class="page-link" aria-label="to page 1" href="javascript:void(0)">1</a></li><li class="page-item active"><a class="page-link" aria-label="to page 2" href="javascript:void(0)">2</a></li><li class="page-item"><a class="page-link" aria-label="to page 3" href="javascript:void(0)">3</a></li><li class="page-item"><a class="page-link" aria-label="to page 4" href="javascript:void(0)">4</a></li><li class="page-item"><a class="page-link" aria-label="to page 5" href="javascript:void(0)">5</a></li><li class="page-item page-last-separator disabled"><a class="page-link" aria-label="" href="javascript:void(0)">...</a></li><li class="page-item"><a class="page-link" aria-label="to page 25" href="javascript:void(0)">25</a></li><li class="page-item page-next"><a class="page-link" aria-label="next page" href="javascript:void(0)">›</a></li></ul></div></div>
+      <div class="fixed-table-container" style="padding-bottom: 0px;">
+      <div class="fixed-table-header" style="display: none;"><table></table></div>
+      <div class="fixed-table-body">
+      <div class="fixed-table-loading table" style="top: 1px;">
+      <span class="loading-wrap" style="font-size: 32px;">
+    <span class="loading-text" style="font-size: 32px;">Loading, please wait</span>
+    <span class="animation-wrap"><span class="animation-dot"></span></span>
+    </span>
+  
+      </div>
+      <table class="tablesaw tablesaw-stack table" data-tablesaw-mode="stack" data-classes="table" data-data-field="results" data-total-field="total" data-pagination="true" data-pagination-loop="false" data-pagination-v-align="both" data-row-attributes="app.rowAttributes" data-row-style="app.rowStyle" data-smart-display="true" data-side-pagination="server" data-toggle="table">
+            <thead hidden="hidden" style="display: block;"><tr><th class="align-top" data-field="0"><div class="th-inner "></div><div class="fht-cell"></div></th></tr></thead>
+          <tbody><tr class="recipe" data-index="0" data-id="R2ih4bX5QQptkj6d6YxTgVMUC3uKfSXsBDVTb"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/salads/chickpea-sun-dried-tomato-and-feta-salad/" ping="/api/redirect/recipe/R2ih4bX5QQptkj6d6YxTgVMUC3uKfSXsBDVTb">Chickpea, Sun-dried Tomato and Feta Salad</a><br>by <span class="author">beckiswholelife</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">425 g</div><div class="ingredient">weight Canned <span class="product available">Chickpeas</span>, Rinsed And Drained</div><div style="clear: both"></div><div class="quantity">85 g</div><div class="ingredient">weight Sun Dried <span class="product required">Tomatoes</span></div><div style="clear: both"></div><div class="quantity">55 g</div><div class="ingredient">weight Crumbled <span class="product required">Feta Cheese</span></div><div style="clear: both"></div><div class="quantity">2</div><div class="ingredient">Tablespoons <span class="product required">Pesto</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon <span class="product required">Olive Oil</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub></div><div class="ingredient"><span class="product required">Lemon, Juiced</span></div><div style="clear: both"></div><div class="quantity">945 ml</div><div class="ingredient">Baby <span class="product required">Arugula</span> Or As Much As Desired For 4 Servings</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="4" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>10 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="1" data-id="RAVEt2aU57YKHYBmpE6xJvQWvYuwmkGCGc7ST"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/appetizers-and-snacks/roasted-chickpeas-5/" ping="/api/redirect/recipe/RAVEt2aU57YKHYBmpE6xJvQWvYuwmkGCGc7ST">Roasted Chickpeas</a><br>by <span class="author">What's Katie cooking?</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">1</div><div class="ingredient">can (15 Oz. Size) <span class="product available">Chickpeas</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon Extra Virgin <span class="product required">Olive Oil</span></div><div style="clear: both"></div><div class="quantity">1 teaspoons</div><div class="ingredient">Kosher <span class="product required">Salt</span></div><div style="clear: both"></div><div class="quantity">1 teaspoons</div><div class="ingredient"><span class="product required">Smoked Paprika</span></div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="4" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>45 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_dairy_free">Dairy-free</strong></span><span><img class="dietary-property is-dairy-free" data-i18n="[title]dietary-properties:is_dairy_free" title="Dairy-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegan">Vegan</strong></span><span><img class="dietary-property is-vegan" data-i18n="[title]dietary-properties:is_vegan" title="Vegan"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="2" data-id="GE5tTD2EUbpCDeE9nhUK3rRAQ2qYcLTRwB"><td class="align-top"><div class="attribution"><a class="title" href="https://www.foodandwine.com/recipes/curried-spaghetti-squash-and-chickpea-toasts" ping="/api/redirect/recipe/GE5tTD2EUbpCDeE9nhUK3rRAQ2qYcLTRwB">Curried Spaghetti-Squash-and-Chickpea Toasts</a><br>by <span class="author">Jonathon Sawyer</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">1</div><div class="ingredient">small <span class="product required">spaghetti squash</span> (about 3 pounds), halved and seeded</div><div style="clear: both"></div><div class="quantity">60 ml</div><div class="ingredient">plus 2 tablespoons <span class="product required">extra-virgin olive oil</span></div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient">Salt and freshly <span class="product required">ground black pepper</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient"><span class="product required">onion</span>, chopped</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient"><span class="product required">carrot</span>, finely chopped</div><div style="clear: both"></div><div class="quantity">3 teaspoons</div><div class="ingredient"><span class="product required">ground coriander</span></div><div style="clear: both"></div><div class="quantity">1 <sup>1</sup>⁄<sub>2</sub> teaspoons</div><div class="ingredient"><span class="product required">ground cumin</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">crushed red pepper</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient">finely grated <span class="product required">orange zest</span></div><div style="clear: both"></div><div class="quantity">1 <sup>1</sup>⁄<sub>2</sub> teaspoons</div><div class="ingredient">madras curry paste or <span class="product required">curry powder</span></div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient">One 15-ounce can <span class="product available">chickpeas</span>, drained</div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient"><span class="product required">water</span></div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient">chopped <span class="product required">cilantro</span></div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient">Grilled peasant bread and toasted <span class="product required">pumpkin seeds</span>, for serving</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="6" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>60 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_dairy_free">Dairy-free</strong></span><span><img class="dietary-property is-dairy-free" data-i18n="[title]dietary-properties:is_dairy_free" title="Dairy-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegan">Vegan</strong></span><span><img class="dietary-property is-vegan" data-i18n="[title]dietary-properties:is_vegan" title="Vegan"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="3" data-id="8dMs9Bj9L2vYvDyk7N3Zr9JdTfR4BFScGqZie"><td class="align-top"><div class="attribution"><a class="title" href="https://www.lottaveg.com/chickpea-avocado-spread/" ping="/api/redirect/recipe/8dMs9Bj9L2vYvDyk7N3Zr9JdTfR4BFScGqZie">Chickpea Avocado Spread</a><br>by <span class="author">LottaVeg</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"><div class="heading"><strong>Nutrition (per serving)</strong></div><span class="field"><strong>Energy</strong></span><span>105 cal</span><br><span class="field"><strong>Fat</strong></span><span>4 g</span><br><span class="field"><strong>Carbohydrates</strong></span><span>14 g</span><br><span class="field"><strong>Fibre</strong></span><span>5 g</span><br><span class="field"><strong>Protein</strong></span><span>4 g</span><br></td><td class="content align-top"><div class="ingredients"><div class="quantity">1</div><div class="ingredient">can <span class="product available">chickpeas</span> (drained and rinsed)</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">medium <span class="product required">avocado</span></div><div style="clear: both"></div><div class="quantity">3 teaspoons</div><div class="ingredient"><span class="product required">lemon juice</span></div><div style="clear: both"></div><div class="quantity">1 teaspoons</div><div class="ingredient"><span class="product required">lime juice</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>4</sub> teaspoon</div><div class="ingredient"><span class="product required">salt</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>4</sub> teaspoon</div><div class="ingredient"><span class="product required">black pepper</span> (to taste)</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="10" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>10 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_dairy_free">Dairy-free</strong></span><span><img class="dietary-property is-dairy-free" data-i18n="[title]dietary-properties:is_dairy_free" title="Dairy-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegan">Vegan</strong></span><span><img class="dietary-property is-vegan" data-i18n="[title]dietary-properties:is_vegan" title="Vegan"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="4" data-id="R2UwSyNA7DGpERMA42CxVTR9Fb9QbJt1q84"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/salads/deconstructed-falafel-salad/" ping="/api/redirect/recipe/R2UwSyNA7DGpERMA42CxVTR9Fb9QbJt1q84">Deconstructed Falafel Salad</a><br>by <span class="author">Katrina</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">3</div><div class="ingredient">Small Whole Wheat <span class="product required">Pitas</span></div><div style="clear: both"></div><div class="quantity">2</div><div class="ingredient"><span class="product required">Lemons</span></div><div style="clear: both"></div><div class="quantity">3</div><div class="ingredient">Tablespoons <span class="product required">Tahini</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon Extra Virgin <span class="product required">Olive Oil</span> (plus More For Brushing Pitas)</div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">Ground Cumin</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">Ground Coriander</span></div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient">Fine Sea <span class="product required">Salt</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>7</sub> teaspoon</div><div class="ingredient"><span class="product required">Cayenne Pepper</span></div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient">Fresh <span class="product required">Cracked Black Pepper</span>, To Taste</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">can (15 Oz. Size) <span class="product available">Chickpeas</span>, Rinsed And Drained</div><div style="clear: both"></div><div class="quantity">355 ml</div><div class="ingredient">Halved <span class="product required">Grape Tomatoes</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Large <span class="product required">English Cucumber</span>, Chopped</div><div style="clear: both"></div><div class="quantity">4</div><div class="ingredient"><span class="product required">Scallions</span>, Green Parts Only, Chopped</div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient">Fresh <span class="product required">Italian Parsley</span> Leaves, Chopped</div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient">Fresh <span class="product required">Cilantro</span> Leaves, Chopped</div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient">Fresh <span class="product required">Mint</span> Leaves, Chopped</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="4" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>28 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_dairy_free">Dairy-free</strong></span><span><img class="dietary-property is-dairy-free" data-i18n="[title]dietary-properties:is_dairy_free" title="Dairy-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegan">Vegan</strong></span><span><img class="dietary-property is-vegan" data-i18n="[title]dietary-properties:is_vegan" title="Vegan"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="5" data-id="7WuRVmpSLD8mMBCQ7U6ewVR3MVCgsKsUn"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/soups/moroccan-lentil-and-chickpea-stew-with-raisins-and-apricots/" ping="/api/redirect/recipe/7WuRVmpSLD8mMBCQ7U6ewVR3MVCgsKsUn">Moroccan Lentil and Chickpea Stew with Raisins and Apricots</a><br>by <span class="author">Alethea</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">1</div><div class="ingredient">Small <span class="product required">Onion</span>, Diced Small</div><div style="clear: both"></div><div class="quantity">2</div><div class="ingredient">Large <span class="product required">Carrots</span>, Diced Small</div><div style="clear: both"></div><div class="quantity">2</div><div class="ingredient">Large <span class="product required">Celery</span> Ribs, Diced Small</div><div style="clear: both"></div><div class="quantity">1 teaspoons</div><div class="ingredient"><span class="product required">Butter</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">Ground Cumin</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">Ground Coriander</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient">Ground <span class="product required">Turmeric</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">Ground Cinnamon</span></div><div style="clear: both"></div><div class="quantity">1.42 l</div><div class="ingredient"><span class="product required">Vegetable Stock</span></div><div style="clear: both"></div><div class="quantity">475 ml</div><div class="ingredient">Ground <span class="product required">Tomatoes</span></div><div style="clear: both"></div><div class="quantity">175 ml</div><div class="ingredient"><span class="product required">Green Lentils</span></div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient">Canned Or Cooked <span class="product available">Chickpeas</span> (garbanzo Beans)</div><div style="clear: both"></div><div class="quantity">80 ml</div><div class="ingredient">Dried <span class="product required">Apricots</span>, Chopped</div><div style="clear: both"></div><div class="quantity">80 ml</div><div class="ingredient"><span class="product required">Raisins</span></div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="6" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>50 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="6" data-id="38SaDfmAp2FjuLLDAiTwQWR9iytN74Yq95"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/salads/mediterranean-orzo-salad/" ping="/api/redirect/recipe/38SaDfmAp2FjuLLDAiTwQWR9iytN74Yq95">Mediterranean Orzo Salad</a><br>by <span class="author">Riley - My Daily Morsel</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">3</div><div class="ingredient">Tablespoons <span class="product required">Red Wine Vinegar</span></div><div style="clear: both"></div><div class="quantity">1 teaspoons</div><div class="ingredient">Dried <span class="product required">Oregano</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">clove <span class="product required">Garlic</span>, Minced</div><div style="clear: both"></div><div class="quantity">60 ml</div><div class="ingredient">Extra Virgin <span class="product required">Olive Oil</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient">Kosher <span class="product required">Salt</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient">Freshly <span class="product required">Ground Black Pepper</span></div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient"><span class="product required">Orzo</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">can (15 Oz. Size) <span class="product available">Chickpeas</span>, Drained And Rinsed</div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient">Baby <span class="product required">Spinach</span> Leaves, Chopped</div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient"><span class="product required">Cherry Tomatoes</span>, Halved</div><div style="clear: both"></div><div class="quantity">60 ml</div><div class="ingredient">Pitted <span class="product required">Kalamata Olives</span>, Halved</div><div style="clear: both"></div><div class="quantity">60 ml</div><div class="ingredient">Crumbled <span class="product required">Feta Cheese</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub></div><div class="ingredient">whole <span class="product required">Red Onion</span>, Diced</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="4" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>25 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="7" data-id="FYQfqXLWoXsM5NJdq4CHsQRA3pa7DhDWv69tq"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/salads/spring-salad-2/" ping="/api/redirect/recipe/FYQfqXLWoXsM5NJdq4CHsQRA3pa7DhDWv69tq">Spring Salad</a><br>by <span class="author">Alexandra DiGiorgio</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity"><sup>1</sup>⁄<sub>2</sub></div><div class="ingredient">bunches <span class="product required">Radishes</span></div><div style="clear: both"></div><div class="quantity">3</div><div class="ingredient">spears <span class="product required">Asparagus</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub></div><div class="ingredient">cans (15 Oz. Size) <span class="product available">Chickpeas</span>, Drained And Rinsed</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">whole <span class="product required">Grapefruit</span>, Supremed</div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient"><span class="product required">Snap Peas</span>, Halved</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon Fresh <span class="product required">Mint</span>, Chopped</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon Fresh <span class="product required">Basil</span>, Chopped</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon <span class="product required">Olive Oil</span></div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">Tablespoon <span class="product required">White Wine Vinegar</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>3</sub> g</div><div class="ingredient"><span class="product required">Salt</span> And Pepper</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="2" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>10 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_dairy_free">Dairy-free</strong></span><span><img class="dietary-property is-dairy-free" data-i18n="[title]dietary-properties:is_dairy_free" title="Dairy-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegan">Vegan</strong></span><span><img class="dietary-property is-vegan" data-i18n="[title]dietary-properties:is_vegan" title="Vegan"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="8" data-id="R2Qqo3zEoekM2SRtsyfKZbAj7YGgWiN9qf"><td class="align-top"><div class="attribution"><a class="title" href="https://www.mangiabedda.com/creamy-chickpeas-with-pasta/" ping="/api/redirect/recipe/R2Qqo3zEoekM2SRtsyfKZbAj7YGgWiN9qf">Creamy Chickpeas with Pasta Recipe</a><br>by <span class="author">Nadia</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"><div class="heading"><strong>Nutrition (per serving)</strong></div><span class="field"><strong>Energy</strong></span><span>590 cal</span><br><span class="field"><strong>Fat</strong></span><span>17 g</span><br><span class="field"><strong>Carbohydrates</strong></span><span>90 g</span><br><span class="field"><strong>Fibre</strong></span><span>15 g</span><br><span class="field"><strong>Protein</strong></span><span>22 g</span><br></td><td class="content align-top"><div class="ingredients"><div class="quantity">1</div><div class="ingredient">medium <span class="product required">onion</span> (diced)</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient"><span class="product required">carrot</span> (diced)</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">branch <span class="product required">celery</span> (diced)</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">clove <span class="product required">garlic</span> (finely minced)</div><div style="clear: both"></div><div class="quantity">3 tablespoons</div><div class="ingredient"><span class="product required">olive oil</span> (plus extra for drizzling)</div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>3</sub> g</div><div class="ingredient"><span class="product required">red pepper flakes</span> (optinal)</div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient"><span class="product required">tomato passata</span> (tomato purée)</div><div style="clear: both"></div><div class="quantity">1.08 kg</div><div class="ingredient">cans of <span class="product available">chickpeas</span> (drained and rinsed)</div><div style="clear: both"></div><div class="quantity">7.1 l</div><div class="ingredient"><span class="product required">vegetable broth</span> (or water)</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">sprig <span class="product required">rosemary</span> (or 1 tsp dried)</div><div style="clear: both"></div><div class="quantity">225 g</div><div class="ingredient">small shaped <span class="product required">pasta</span> (such as ditalini, tubettini, small shells or )</div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient"><span class="product required">salt</span> (to taste)</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="4" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>50 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr><tr class="recipe" data-index="9" data-id="RA75AoeehTzcWZBA6CEHnyLjDby9EmT4Y2UEfBsW"><td class="align-top"><div class="attribution"><a class="title" href="https://tastykitchen.com/recipes/salads/fresh-summer-quinoa-salad/" ping="/api/redirect/recipe/RA75AoeehTzcWZBA6CEHnyLjDby9EmT4Y2UEfBsW">Fresh Summer Quinoa Salad</a><br>by <span class="author">Anita at Hungry Couple</span></div><div class="star">⚝</div><table class="tablesaw tablesaw-stack" data-tablesaw-mode="stack"><tbody><tr><td class="nutrition align-top"></td><td class="content align-top"><div class="ingredients"><div class="quantity">1 cup</div><div class="ingredient"><span class="product required">Quinoa</span></div><div style="clear: both"></div><div class="quantity">355 ml</div><div class="ingredient"><span class="product required">Water</span></div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient">Canned <span class="product available">Chickpeas</span>, Rinsed And Drained</div><div style="clear: both"></div><div class="quantity">1 cup</div><div class="ingredient">Canned <span class="product required">Corn</span> Kernels</div><div style="clear: both"></div><div class="quantity">1</div><div class="ingredient">whole English (hothouse) Cucumber, Small Diced</div><div style="clear: both"></div><div class="quantity">2</div><div class="ingredient">whole <span class="product required">Tomatoes</span>, Diced</div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub></div><div class="ingredient">whole <span class="product required">Red Onion</span>, Diced</div><div style="clear: both"></div><div class="quantity">60 ml</div><div class="ingredient"><span class="product required">Parsley</span>, Chopped</div><div style="clear: both"></div><div class="quantity"></div><div class="ingredient"><span class="product required">Salt</span> And Pepper, to taste</div><div style="clear: both"></div><div class="quantity">120 ml</div><div class="ingredient"><span class="product required">Feta Cheese</span>, Crumbled</div><div style="clear: both"></div><div class="quantity">60 ml</div><div class="ingredient"><span class="product required">Olive Oil</span></div><div style="clear: both"></div><div class="quantity">2</div><div class="ingredient">Tablespoons <span class="product required">Lemon Juice</span></div><div style="clear: both"></div><div class="quantity">1 teaspoons</div><div class="ingredient"><span class="product required">Mustard</span></div><div style="clear: both"></div><div class="quantity"><sup>1</sup>⁄<sub>2</sub> teaspoon</div><div class="ingredient"><span class="product required">Mayonnaise</span></div><div style="clear: both"></div><div class="quantity">3</div><div class="ingredient">cloves <span class="product required">Garlic</span>, Minced</div><div style="clear: both"></div></div><br></td><td class="sidebar align-top"><span class="field"><strong>Servings</strong></span><span><input class="servings" min="1" max="50" size="3" type="number" value="4" aria-label="Serving count selection"></span><br><span class="field"><strong>Time</strong></span><span>37 minutes</span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_gluten_free">Gluten-free</strong></span><span><img class="dietary-property is-gluten-free" data-i18n="[title]dietary-properties:is_gluten_free" title="Gluten-free"></span><br><span class="field"><strong data-i18n="[html]dietary-properties:is_vegetarian">Vegetarian</strong></span><span><img class="dietary-property is-vegetarian" data-i18n="[title]dietary-properties:is_vegetarian" title="Vegetarian"></span><br></td></tr></tbody></table><button class="add btn btn-outline-primary add-recipe float-right" data-i18n="[html]search:result-add-recipe">Add to meal planner</button><div class="report-problem"><button class="btn btn-outline-danger dropdown-toggle" data-bs-toggle="dropdown" data-i18n="[html]search:result-report-problem">Report a problem with this recipe</button><ul class="dropdown-menu"><li><a class="dropdown-item" href="#removal-request" data-i18n="[html]problem-reports:menu-text-removal-request">Please exclude my recipe(s)</a></li><li><a class="dropdown-item" href="#unsafe-content" data-i18n="[html]problem-reports:menu-text-unsafe-content">Link contains unsafe content</a></li><li><a class="dropdown-item" href="#correction" data-i18n="[html]problem-reports:menu-text-correction">Offer a correction</a></li></ul></div></td></tr></tbody></table></div>
+      <div class="fixed-table-footer"></div>
+      </div>
+      <div class="fixed-table-pagination" style=""><div class="float-left pagination-detail"><span class="pagination-info">
+      Showing 11 to 20 of 250 rows
+      </span><div class="page-list"><div class="btn-group dropdown dropup">
+        <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+        <span class="page-size">
+        10
+        </span>
+        <span class="caret"></span>
+        </button>
+        <div class="dropdown-menu"><a class="dropdown-item active" href="#">10</a><a class="dropdown-item " href="#">25</a><a class="dropdown-item " href="#">50</a><a class="dropdown-item " href="#">100</a></div></div> rows per page</div><span><span class="sort-prompt" data-i18n="[html]search:sort-selection-prompt">Order by</span><select class="sort" aria-label="Recipe sort selection"><option data-i18n="[html]search:sort-relevance" value="relevance" selected="selected">most ingredients used</option><option data-i18n="[html]search:sort-ingredients" value="ingredients">fewest extras required</option><option data-i18n="[html]search:sort-duration" value="duration">shortest time to make</option></select></span></div><div class="float-right pagination"><ul class="pagination"><li class="page-item page-pre"><a class="page-link" aria-label="previous page" href="javascript:void(0)">‹</a></li><li class="page-item"><a class="page-link" aria-label="to page 1" href="javascript:void(0)">1</a></li><li class="page-item active"><a class="page-link" aria-label="to page 2" href="javascript:void(0)">2</a></li><li class="page-item"><a class="page-link" aria-label="to page 3" href="javascript:void(0)">3</a></li><li class="page-item"><a class="page-link" aria-label="to page 4" href="javascript:void(0)">4</a></li><li class="page-item"><a class="page-link" aria-label="to page 5" href="javascript:void(0)">5</a></li><li class="page-item page-last-separator disabled"><a class="page-link" aria-label="" href="javascript:void(0)">...</a></li><li class="page-item"><a class="page-link" aria-label="to page 25" href="javascript:void(0)">25</a></li><li class="page-item page-next"><a class="page-link" aria-label="next page" href="javascript:void(0)">›</a></li></ul></div></div>
+      </div><div class="clearfix"></div>
+        </div>
+      </div>
+
+      <div id="explore" class="container collapse" style="display: none;">
+        <div class="card-deck mb-4 pt-3">
+          <form class="card">
+            <div class="card-body">
+              <div class="prompt" data-i18n="[html]explore:prompt-get-started">Swipe right to add ingredients you'd like to use, and swipe left to exclude ingredients.</div>
+              <div id="explore-choices">
+                <ul class="previous"></ul>
+                <ul class="next" tabindex="0" role="listbox"></ul>
+              </div>
+            </div>
+            <div class="card-footer">
+              <button class="btn btn-primary" data-i18n="[html]explore:prompt-explore-button" type="submit">Ok, let's get started!</button>
+            </div>
+          </form>
+        </div>
+        <div class="recipe-list collapse" style="display: block;">
+          <div class="bootstrap-table bootstrap5">
+      <div class="fixed-table-toolbar"></div>
+      <div class="fixed-table-pagination clearfix" style="display: none;"><div class="float-left pagination-detail"><span class="pagination-info">
+      Showing 1 to 0 of 0 rows
+      </span><div class="page-list" style="display: none;"><div class="btn-group dropdown">
+        <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+        <span class="page-size">
+        10
+        </span>
+        <span class="caret"></span>
+        </button>
+        <div class="dropdown-menu"><a class="dropdown-item active" href="#">10</a></div></div> rows per page</div></div><div class="float-right pagination" style="display: none;"><ul class="pagination"></ul></div></div>
+      <div class="fixed-table-container" style="padding-bottom: 0px;">
+      <div class="fixed-table-header" style="display: none;"><table></table></div>
+      <div class="fixed-table-body">
+      <div class="fixed-table-loading table" style="top: 1px;">
+      <span class="loading-wrap">
+    <span class="loading-text">Loading, please wait</span>
+    <span class="animation-wrap"><span class="animation-dot"></span></span>
+    </span>
+  
+      </div>
+      <table class="tablesaw tablesaw-stack table" data-tablesaw-mode="stack" data-classes="table" data-data-field="results" data-total-field="total" data-pagination="true" data-pagination-loop="false" data-pagination-v-align="both" data-row-attributes="app.rowAttributes" data-row-style="app.rowStyle" data-smart-display="true" data-side-pagination="server" data-toggle="table">
+            <thead hidden="hidden" style="display: block;"><tr><th class="align-top" data-field="0"><div class="th-inner "></div><div class="fht-cell"></div></th></tr></thead>
+          <tbody><tr class="no-records-found"><td colspan="1">No matching records found</td></tr></tbody></table></div>
+      <div class="fixed-table-footer"></div>
+      </div>
+      <div class="fixed-table-pagination" style="display: none;"><div class="float-left pagination-detail"><span class="pagination-info">
+      Showing 1 to 0 of 0 rows
+      </span><div class="page-list" style="display: none;"><div class="btn-group dropdown dropup">
+        <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+        <span class="page-size">
+        10
+        </span>
+        <span class="caret"></span>
+        </button>
+        <div class="dropdown-menu"><a class="dropdown-item active" href="#">10</a></div></div> rows per page</div></div><div class="float-right pagination" style="display: none;"><ul class="pagination"></ul></div></div>
+      </div><div class="clearfix"></div>
+        </div>
+      </div>
+
+      <div id="starred-recipes" class="container collapse" style="display: none;">
+        <div class="recipe-list">
+          <div class="bootstrap-table bootstrap5">
+      <div class="fixed-table-toolbar"></div>
+      <div class="fixed-table-pagination clearfix" style="display: none;"><div class="float-left pagination-detail"><span class="pagination-info">
+      Showing 1 to 0 of 0 rows
+      </span><div class="page-list" style="display: none;"><div class="btn-group dropdown">
+        <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+        <span class="page-size">
+        10
+        </span>
+        <span class="caret"></span>
+        </button>
+        <div class="dropdown-menu"><a class="dropdown-item active" href="#">10</a></div></div> rows per page</div></div><div class="float-right pagination" style="display: none;"><ul class="pagination"><li class="page-item page-pre disabled"><a class="page-link" aria-label="previous page" href="javascript:void(0)">‹</a></li><li class="page-item page-next"><a class="page-link" aria-label="next page" href="javascript:void(0)">›</a></li></ul></div></div>
+      <div class="fixed-table-container" style="padding-bottom: 0px;">
+      <div class="fixed-table-header" style="display: none;"><table></table></div>
+      <div class="fixed-table-body">
+      <div class="fixed-table-loading table" style="top: 1px;">
+      <span class="loading-wrap">
+    <span class="loading-text">Loading, please wait</span>
+    <span class="animation-wrap"><span class="animation-dot"></span></span>
+    </span>
+  
+      </div>
+      <table class="tablesaw tablesaw-stack table" data-tablesaw-mode="stack" data-classes="table" data-pagination="true" data-pagination-loop="false" data-pagination-v-align="both" data-row-attributes="app.rowAttributes" data-row-style="app.rowStyle" data-smart-display="true" data-toggle="table" style="margin-top: 0px;">
+            <thead hidden="hidden" style="display: block;"><tr><th class="align-top" data-field="0"><div class="th-inner "></div><div class="fht-cell"></div></th></tr></thead>
+          <tbody><tr class="no-records-found"><td colspan="1">
+            <p data-i18n="[html]starred-recipes:empty-recipes">You don't have any starred recipes at the moment.</p>
+            <p data-i18n="[html]starred-recipes:feature-introduction">Recipes you star in <a href="#search">search</a> results will appear here.</p>
+          </td></tr></tbody></table></div>
+      <div class="fixed-table-footer"></div>
+      </div>
+      <div class="fixed-table-pagination" style="display: none;"><div class="float-left pagination-detail"><span class="pagination-info">
+      Showing 1 to 0 of 0 rows
+      </span><div class="page-list" style="display: none;"><div class="btn-group dropdown dropup">
+        <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+        <span class="page-size">
+        10
+        </span>
+        <span class="caret"></span>
+        </button>
+        <div class="dropdown-menu"><a class="dropdown-item active" href="#">10</a></div></div> rows per page</div></div><div class="float-right pagination" style="display: none;"><ul class="pagination"><li class="page-item page-pre disabled"><a class="page-link" aria-label="previous page" href="javascript:void(0)">‹</a></li><li class="page-item page-next"><a class="page-link" aria-label="next page" href="javascript:void(0)">›</a></li></ul></div></div>
+      </div><div class="clearfix"></div>
+        </div>
+      </div>
+
+      <div id="meal-planner" class="container collapse" style="display: none;">
+        <div class="card-deck mb-4 pt-3">
+          <div class="card">
+            <div class="card-body">
+              <div class="hints"><p data-i18n="[html]meal-planner:empty-meal-planner">You don't have any recipes in your meal planner at the moment.</p><p data-i18n="[html]meal-planner:feature-introduction">Recipes you add from <a href="#search">search</a> results will appear here.</p></div>
+              <div class="recipes"></div>
+              <div class="scheduler-navigation"><a class="backward" data-date="2026-11-24" href="#meal-planner&amp;start-date=2026-11-24">⇐</a><a class="forward" data-date="2026-12-08" href="#meal-planner&amp;start-date=2026-12-08">⇒</a></div>
+              <table class="scheduler"><tr data-date="2026-12-01" class="weekday-2 today"><th><div class="day">Tuesday</div><div class="date">2026-12-01</div></th><td></td></tr><tr data-date="2026-12-02" class="weekday-3"><th><div class="day">Wednesday</div><div class="date">2026-12-02</div></th><td></td></tr><tr data-date="2026-12-03" class="weekday-4"><th><div class="day">Thursday</div><div class="date">2026-12-03</div></th><td></td></tr><tr data-date="2026-12-04" class="weekday-5"><th><div class="day">Friday</div><div class="date">2026-12-04</div></th><td></td></tr><tr data-date="2026-12-05" class="weekday-6"><th><div class="day">Saturday</div><div class="date">2026-12-05</div></th><td></td></tr><tr data-date="2026-12-06" class="weekday-7"><th><div class="day">Sunday</div><div class="date">2026-12-06</div></th><td></td></tr><tr data-date="2026-12-07" class="weekday-1"><th><div class="day">Monday</div><div class="date">2026-12-07</div></th><td></td></tr></table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="shopping-list" class="container collapse" style="display: none;">
+        <div class="card-deck mb-4 pt-3">
+          <div class="card">
+            <div class="card-body">
+              <div class="hints" data-i18n="[html]shopping-list:hint-tap">Hint: Tap on ingredients to mark them as found</div>
+              <div class="products"></div>
+              <div class="entry">
+                <span class="prompt">+
+                  <label>add
+                    <select id="shopping-list-entry" multiple="" data-select2-id="select2-data-shopping-list-entry" tabindex="-1" class="select2-hidden-accessible" aria-hidden="true"></select><span class="select2 select2-container select2-container--default" dir="ltr" data-select2-id="select2-data-3-zpwe" style="width: 200px;"><span class="selection"><span class="select2-selection select2-selection--multiple" role="combobox" aria-haspopup="true" aria-expanded="false" tabindex="-1" aria-disabled="false"><ul class="select2-selection__rendered" id="select2-shopping-list-entry-container"></ul><span class="select2-search select2-search--inline"><textarea class="select2-search__field" type="search" tabindex="0" autocorrect="off" autocapitalize="none" spellcheck="false" role="searchbox" aria-autocomplete="list" autocomplete="off" aria-label="Search" id="select2-shopping-list-entry-search" aria-describedby="select2-shopping-list-entry-container" placeholder="e.g. rice" style="width: 100%;"></textarea></span></span></span><span class="dropdown-wrapper" aria-hidden="true"></span></span>
+                  </label>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <div id="about-modal" class="modal fade" role="dialog">
+      <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+          <div class="modal-header">
+            <ul class="nav nav-pills" role="tablist">
+              <li class="nav-item" role="presentation">
+                <a class="nav-link active" href="#about-application" data-bs-toggle="tab" role="tab" aria-selected="true">About</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#about-vision" data-bs-toggle="tab" role="tab" aria-selected="false" tabindex="-1">Vision</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#about-privacy" data-bs-toggle="tab" role="tab" aria-selected="false" tabindex="-1">Privacy</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#about-safety" data-bs-toggle="tab" role="tab" aria-selected="false" tabindex="-1">Safety</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#about-credits" data-bs-toggle="tab" role="tab" aria-selected="false" tabindex="-1">Credits</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#about-license" data-bs-toggle="tab" role="tab" aria-selected="false" tabindex="-1">License</a>
+              </li>
+            </ul>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body tab-content">
+            <div class="tab-pane active" id="about-application" role="tabpanel">
+              <p>RecipeRadar helps you to search for recipes by ingredients, plan your meals, and create food shopping lists.</p>
+              <p>The service aims to be distraction-free, privacy-respecting, and is provided as free and open source software so that you can inspect and modify the code - feedback and contributions are welcome.</p>
+              <p>We'd like to help you to:</p>
+              <ul>
+                <li>Plan, cook and share meals;</li>
+                <li>Discover healthy and economical eating habits;</li>
+                <li>Reduce food wastage;</li>
+                <li>Improve food safety and hygiene.</li>
+              </ul>
+              <p>We are registered as a Community Interest Company in the United Kingdom and our goals are legally aligned with community benefit rather than to maximize shareholder profit.</p>
+              <p>In order to provide the greatest possible value to the community and respect user values, the application is developed under the following leading principles:</p>
+              <ul>
+                <li>The app should provide the simplest and most distraction-free recipe planning and preparation assistance possible;</li>
+                <li>The app should support internationalization and localization of content, weights and measures;</li>
+                <li>The app should follow accessibility and usability best practices;</li>
+                <li>The app should enable collaboration between multiple users during all stages of recipe planning and preparation;</li>
+                <li>The app should continue to be useful in low bandwidth and offline environments;</li>
+                <li>The service should not collect or store any personally-identifiable information;</li>
+                <li>All data transmitted by the app - whether to the service or to other instances of the app - should provide mutual content-integrity guarantees;</li>
+                <li>The code to the app and service should be made freely available for inspection and modification under the AGPLv3;</li>
+                <li>The app and service should not rely on any proprietary software or development tools.</li>
+              </ul>
+              <p>There's a lot still to do in order to deliver on all these principles, and we intend to be transparent and accountable as we progress towards them.</p>
+            </div>
+            <div class="tab-pane" id="about-vision" role="tabpanel">
+              <p>RecipeRadar aims to be a faithful and trustworthy companion for individuals and groups during all stages of meal preparation.</p>
+              <p>We're building the application as <a href="https://en.wikipedia.org/wiki/Free_software">free (or 'libre') software</a> because we believe that developing the project in the open and with the ability for our users to inspect it, modify it, and collaborate on it produces significant additional value for everyone involved.</p>
+              <p>RecipeRadar's vision is to help anyone discover recipes that make best use of the ingredients they have available - bearing in mind factors such as shelf life, cost and availability, dietary requirements, flavour profiles, nutritional value, and seasonality of the produce in their local area.</p>
+              <p>To put it another way, it's a <a href="https://en.wikipedia.org/wiki/Constraint_satisfaction_problem">constraint satisfaction problem</a> over a multi-dimensional domain of recipes, geography, time, and social networks.</p>
+              <p>We are strongly influenced by <a href="https://en.wikipedia.org/wiki/Information_retrieval">information retrieval</a> concepts, and view recipe search as a relevance optimization problem.  Our corpus of documents is a set of recipes, and our queries are ingredients and constraints.  By carefully tokenizing, indexing and scoring our documents and queries we can provide blazing-fast search results and improve our recipe recall and result precision over time.</p>
+              <p>The application should allow people to plan ahead and arrange the meals they'd like to prepare, and automatically create shopping lists that help them track the ingredients they need to find.</p>
+              <p>RecipeRadar should provide an intuitive list of instructions for preparation of meals, including diagrams to illustrate the steps required and time-based reminders of kitchen tasks.</p>
+              <p>We aim to transform text-based recipes into an open digital format that can be used to display the ingredients, steps, and progress of a meal.  For example, given a free-text recipe for 'Vegetarian Spaghetti Meatballs' as input, we'd like to produce an output something like this:</p>
+              <div class="chart"></div>
+              <p>All of this should be enabled collaboratively - with a preference for other users to 'opt-in' to any meal planning and preparation, rather than being assigned duties.</p>
+            </div>
+            <div class="tab-pane" id="about-privacy" role="tabpanel">
+              <h3>RecipeRadar Privacy Policy (2025-08-21)</h3>
+              <h4>Our contact details</h4>
+              <ul>
+                <li>Name: OpenCulinary C.I.C.</li>
+                <li>Email: <a href="mailto:contact@reciperadar.com">contact@reciperadar.com</a></li>
+                <li>Codeberg: <a href="https://codeberg.org/openculinary/">https://codeberg.org/openculinary/</a></li>
+              </ul>
+              <h4>The type of personal information we collect</h4>
+              <p>We currently collect and process the following information:</p>
+              <ul>
+                <li>During your usage of the RecipeRadar service: we do not collect any personal data about you.</li>
+                <li>If you have a recipe website that is included on RecipeRadar: we collect public contact information for you as published on your website.</li>
+              </ul>
+              <h4>How we get the personal information and why we have it</h4>
+              <p>We manually collect contact information from your website so that we can ask you for your consent to allow us to display thumbnail images and a website icon for recipes from your website when they appear in RecipeRadar search results.  We do not assume that we can do this by default.</p>
+              <p>We do not share this information with anyone else.</p>
+              <p>Under the United Kingdom's General Data Protection Regulation (UK GDPR), the lawful basis we rely on for processing this information is that we have a <strong>legitimate interest</strong>.</p>
+              <h4>How we store your personal information</h4>
+              <p>Your information is stored securely.</p>
+              <p>We keep your contact details for an indefinite duration so that we can confirm whether you have provided consent, and to ask you on an occasional basis to confirm or update your consent.</p>
+              <h4>Your data protection rights</h4>
+              <p>Under data protection law, you have rights including:</p>
+              <ul>
+                <li><strong>Your right of access</strong> - you have the right to ask us for copies of your personal information;</li>
+                <li><strong>Your right to rectification</strong> - you have the right to ask us to rectify personal information you think is inaccurate.  You also have the right to ask us to complete information you think is incomplete;</li>
+                <li><strong>Your right to restriction of processing</strong> - you have the right to ask us to restrict the processing of your personal information in certain circumstances;</li>
+                <li><strong>Your right to data portability</strong> - you have the right to ask that we transfer the personal information you gave us to another organization, or to you, in certain circumstances.</li>
+              </ul>
+              <p>You are not required to pay any charge for exercising your rights.  If you make a request, we have one month to respond to you.</p>
+              <p>Please contact us at <a href="mailto:contact@reciperadar.com">contact@reciperadar.com</a> if you wish to make a request.</p>
+              <h4>How to complain</h4>
+              <p>If you have any concerns about our use of your personal information, you can make a complaint to us at <a href="mailto:contact@reciperadar.com">contact@reciperadar.com</a>.</p>
+              <p>You can also complain to the ICO if you are unhappy with how we have used your data.</p>
+              <p>The ICO's address is:</p>
+              <address>
+                <div>Information Commissioner's Office</div>
+                <div>Wycliffe House</div>
+                <div>Water Lane</div>
+                <div>Wilmslow</div>
+                <div>Cheshire</div>
+                <div>SK9 5AF</div>
+              </address>
+              <p>The helpline number for the ICO is <a href="tel:+443031231113">(GB) 0303 123 1113</a> and their website is <a href="https://ico.org.uk/">https://ico.org.uk/</a>.</p>
+            </div>
+            <div class="tab-pane" id="about-safety" role="tabpanel">
+              <h3>Safety on RecipeRadar</h3>
+              <p>RecipeRadar is a recipe search engine and meal planner, built using HTML, JavaScript™ and Python.</p>
+              <p>The search results you can find using RecipeRadar are gathered from a variety of recipe websites around the World Wide Web, but we did not write the recipes, and we have not followed many of the recipes to test them.</p>
+              <p>Before a recipe from the web can be added into the search engine, our software reads each ingredient line (for example, '<em>5 ripe tomatoes</em>') and tries to find a named ingredient that it refers to.  The ingredient names that can be found are managed by our team, and currently there are about two and a half thousand (~2,500) of them.  A recipe can only be included in the search engine if the software is able to link every ingredient line to a named ingredient.</p>
+              <p>To extract the ingredient lines from a recipe's webpage, RecipeRadar uses a Python software library called recipe-scrapers.  Unless recipe-scrapers can find ingredient lines in a webpage, it cannot be included in RecipeRadar.</p>
+              <p>Each search result includes a hyperlink to the webpage where the recipe was found, and a button to report any problems with it.</p>
+              <p>Please let us know if you find any search results on RecipeRadar that seem wrong, or if the hyperlink no longer opens the expected recipe, and we will do what we can to remove or improve those recipes.</p>
+              <p>The regulator for communication services in the UK is <a href="https://www.ofcom.org.uk">Ofcom</a>, and you can <a href="https://www.ofcom.org.uk/make-a-complaint/">register a complaint</a> with them about our business practices if we have let you down and have been unable to resolve the problem for you.</p>
+              <p>One of the recommendations that Ofcom makes to search engines is that they should acquire web URLs that contain illegal content, and to scan their systems for those.  As an alternative measure, we prefer to design our software to use restrictions like the ones described on this page that prevent harmful content from being included in RecipeRadar.</p>
+            </div>
+            <div class="tab-pane" id="about-credits" role="tabpanel">
+              <h3>Contributions</h3>
+              <p>We're grateful for all of the feedback and ideas that have been incorporated into RecipeRadar.</p>
+              <ul>
+                <li>Kate, for support and understanding, and helping to keep the project on track;</li>
+                <li>Joe, for providing some of the first user feedback on the application;</li>
+                <li>Gareth, for encouraging the addition of browser history navigation;</li>
+                <li>Steve, for providing advice on infrastructure technology selection;</li>
+                <li>Kieran, for illustrating the benefit of ingredient spelling corrections;</li>
+                <li>Hilde, for early user feedback, user interface design commentary, and explaining recipe exploration challenges;</li>
+                <li>Ed, for providing perspective about the project's goals and offering context from personal cooking experience;</li>
+                <li>Craig, for conversation and advice about system uptime monitoring;</li>
+                <li>Simon, for architecture and system design discussion;</li>
+                <li>Grant, for providing some real-world use cases as quality tests;</li>
+                <li>Monica, for creating user interface designs and features, including the ability to click-to-highlight recipe directions;</li>
+                <li>Citra, for effective feedback on the application's design;</li>
+                <li>Susan, for identifying issues with the recipe search user experience and result relevance;</li>
+                <li>Liz, for canvassing feedback about recipe search accessibility and usability;</li>
+                <li>Sam, for consultation and ideas regarding marketing;</li>
+                <li>The recipe-scrapers massif;</li>
+                <li>The Hacker News community, including banakkaffalatta, em-bee, nickff, PhillyG, zmix and zepearl for their commentary, ideas and discussion.</li>
+              </ul>
+              <p>RecipeRadar is dedicated to the memory of <a href="https://en.wikipedia.org/wiki/Paul_Addison">Paul Addison</a>, whose patient guidance with a BBC Micro computer led to at least one developer's interest and career in software development.</p>
+              <h3>Technology</h3>
+              <p>RecipeRadar is built on top of the best open source software we can find for each of the specific problem areas we've encountered during development.</p>
+              <p>We recognize the effort and hard work that goes into building these tools, and the value we derive by using them is a big factor in our decision to provide the source code for RecipeRadar itself to the public.</p>
+              <p>Included below is a list of some of the key software we use at various layers of the RecipeRadar technology stack.</p>
+              <h4>Infrastructure</h4>
+              <ul>
+                <li><a href="https://www.kernel.org">GNU/Linux</a> on our self-hosted server;</li>
+                <li><a href="https://kubernetes.io">Kubernetes</a> to orchestrate our microservice containers;</li>
+                <li><a href="https://www.tigera.io/project-calico">Project Calico</a> to provide our container network fabric;</li>
+                <li><a href="https://cri-o.io">CRI-O</a> as our preferred container runtime;</li>
+                <li><a href="https://nginx.org">nginx</a> to terminate inbound requests and as an ingress controller;</li>
+                <li><a href="https://gunicorn.org">Gunicorn</a> as our Python webserver;</li>
+                <li><a href="http://www.squid-cache.org">Squid</a> to cache outbound requests;</li>
+                <li><a href="https://www.postgresql.org">PostgreSQL</a> to model, persist and query relational recipe data;</li>
+                <li><a href="https://www.opensearch.org">OpenSearch</a> to index and efficiently match ingredient and recipe contents;</li>
+                <li><a href="https://www.rabbitmq.com">RabbitMQ</a> as a background task queue.</li>
+              </ul>
+              <h4>Services</h4>
+              <ul>
+                <li><a href="https://github.com/apertium/apertium-all">Apertium</a> for first-pass automated translation of language strings;</li>
+                <li><a href="https://github.com/googlechrome/lighthouse">lighthouse</a> to assess site performance, accessibility, and other best-practices;</li>
+              </ul>
+              <h4>Libraries</h4>
+              <ul>
+                <li><a href="https://github.com/pallets/flask">flask</a> as a base for Python microservices;</li>
+                <li><a href="https://github.com/michaelaquilina/hashedindex">hashedindex</a> to build in-process inverted indices;</li>
+                <li><a href="https://github.com/openculinary/ingreedy-py">ingreedypy</a> (a Python port of <a href="https://github.com/iancanderson/ingreedy">ingreedy</a>) to parse ingredient text;</li>
+                <li><a href="https://github.com/hhursev/recipe-scrapers">recipe-scrapers</a> to extract content from public recipe websites;</li>
+                <li><a href="https://github.com/hgrecco/pint">pint</a> to parse and standardize ingredient quantities;</li>
+                <li><a href="https://github.com/saxbophone/basest-python">basest</a> to encode recipe identifiers in a way that minimizes the visual ambiguity of their symbolic representation;</li>
+                <li><a href="https://github.com/i18next/i18next">i18next</a> as an internationalization and localization framework;</li>
+                <li><a href="https://github.com/googlechrome/workbox">workbox</a> to streamline delivery of the frontend application;</li>
+                <li><a href="https://github.com/select2/select2">select2</a> to render input selection autosuggest fields;</li>
+                <li><a href="https://github.com/onanimationstudios/feedback.js">feedback.js</a> (including <a href="https://github.com/simevo/feedback.js">multiple</a> <a href="https://github.com/dkopitsa/feedback.js">developments</a> since <a href="https://github.com/niklasvh/feedback.js">origination</a>, and the <a href="https://github.com/niklasvh/html2canvas">html2canvas</a> library that it depends on) to gather user feedback.</li>
+              </ul>
+              <h4>Formats</h4>
+              <ul>
+                <li><a href="http://www.formatdata.com/recipeml/spec/recipeml-spec.html">RecipeML</a> to represent recipe metadata.</li>
+              </ul>
+              <p>We're keen to hear of any alternative technology recommendations.</p>
+              <p>Whenever possible we contribute fixes and modifications we make back upstream; ideally even before deploying them ourselves.</p>
+              <p>We believe it's important to write software contributions in a way that offers reusable value to others, provides backwards-compatibility when possible, and that is optional to use unless it provides a clear benefit (with few negative externalities) to the vast majority of existing use cases.</p>
+            </div>
+            <div class="tab-pane" id="about-license" role="tabpanel">
+              <p>RecipeRadar is licensed under the GNU AGPLv3.</p>
+              <iframe data-integrity="sha512-/VmsC2zX+w/AMx3VBBib2r3ICkFlHUUfRDxxdF593TGHc2D3oWgaHmZsXhQdXR5iMJAS+DGQ8YaCAiFzXu+sWQ==" class="container-fluid" src="LICENSE"></iframe>
+              <p>The license to this software is bundled with the application and is also <a data-integrity="sha512-/VmsC2zX+w/AMx3VBBib2r3ICkFlHUUfRDxxdF593TGHc2D3oWgaHmZsXhQdXR5iMJAS+DGQ8YaCAiFzXu+sWQ==" href="https://codeberg.org/openculinary/frontend/src/commit/b2bcab413b424d9b6e1a64db16777beccdfb6ba7/LICENSE">available to read online.</a></p>
+              <p>Included below are the licenses for the dependencies of this application.</p>
+              <!-- TODO: Use webpack build to embed integrity hashes for 'licenses.txt'; see https://github.com/waysact/webpack-subresource-integrity/issues/208 -->
+              <iframe data-integrity="sha512-ryVrUciX7RhugguqbcUw2RezAJiyQCxSIBsLPQy1V1blo7eKiX9cpsOuwj6CEQlxOJtDxjck/QVro3SZkvJ0dA==" class="container-fluid" src="licenses.txt"></iframe>
+              <p>The license for the packages that this application depends upon are <a data-integrity="sha512-ryVrUciX7RhugguqbcUw2RezAJiyQCxSIBsLPQy1V1blo7eKiX9cpsOuwj6CEQlxOJtDxjck/QVro3SZkvJ0dA==" href="licenses.txt">available to read here.</a></p>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <p>If you can help us reach our goals, we'd love to hear from you.  Please read our <a href="https://codeberg.org/openculinary/company/src/commit/825bc09a8024407886c6eafae018e41f679b1ecf/CODE_OF_CONDUCT.md">code of conduct</a>, and then contact us on Codeberg or by using the feedback form at the bottom of the screen.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="problem-report-modal" class="modal" role="dialog">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <ul class="nav nav-pills" role="tablist">
+              <li class="nav-item" role="presentation">
+                <a class="nav-link active" href="#removal-request" data-bs-toggle="tab" role="tab" data-i18n="problem-reports:nav-text-removal-request" aria-selected="true">Removal Request</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#unsafe-content" data-bs-toggle="tab" role="tab" data-i18n="problem-reports:nav-text-unsafe-content-notification" aria-selected="false" tabindex="-1">Unsafe Content</a>
+              </li>
+              <li class="nav-item" role="presentation">
+                <a class="nav-link" href="#correction" data-bs-toggle="tab" role="tab" data-i18n="problem-reports:nav-text-correction" aria-selected="false" tabindex="-1">Correction</a>
+              </li>
+            </ul>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body tab-content">
+            <div class="tab-pane active" id="removal-request" role="tabpanel">
+              <form>
+                <input name="recipe-id" type="hidden">
+                <input name="report-type" type="hidden" value="removal-request">
+                <div class="mb-3 form-floating">
+                  <input class="form-control" id="content-owner-email" name="content-owner-email" type="email" placeholder="email@recipes.test">
+                  <label for="content-owner-email" data-i18n="problem-reports:content-owner-email-label">Please provide an email address for us to contact you</label>
+                </div>
+                <div class="mb-3 form-floating">
+                  <input class="form-control" id="content-reuse-policy" name="content-reuse-policy" type="url" placeholder="https://recipes.test/content-reuse-policy.html">
+                  <label for="content-reuse-policy" data-i18n="problem-reports:content-reuse-policy-label">If you have a content re-use policy, please provide the URL</label>
+                </div>
+                <div class="mb-3 form-check">
+                  <input class="form-check-input" id="content-noindex-directive" name="content-noindex-directive" type="checkbox">
+                  <label for="content-noindex-directive" data-i18n="problem-reports:content-noindex-directive-label">If the recipe page uses HTML noindex, please tick this checkbox</label>
+                </div>
+                <button class="btn btn-primary" type="submit" data-i18n="problem-reports:submit-removal-request">Send request</button>
+              </form>
+            </div>
+            <div class="tab-pane" id="unsafe-content" role="tabpanel">
+              <form>
+                <input name="recipe-id" type="hidden">
+                <input name="report-type" type="hidden" value="unsafe-content">
+                <button class="btn btn-primary" type="submit" data-i18n="problem-reports:submit-unsafe-content-notification">Send notification</button>
+              </form>
+            </div>
+            <div class="tab-pane" id="correction" role="tabpanel">
+              <form>
+                <input name="recipe-id" type="hidden">
+                <input name="report-type" type="hidden" value="correction">
+                <div class="mb-3 form-floating">
+                  <input class="form-control" id="content-expected" name="content-expected" type="text" data-i18n="[placeholder]problem-reports:placeholder-correction-expected-content" required="required" placeholder="Expected: three medium onions">
+                  <label for="content-expected" data-i18n="problem-reports:content-expected-label">Please tell us what you expected to find in the recipe</label>
+                </div>
+                <div class="mb-3 form-floating">
+                  <input class="form-control" id="content-found" name="content-found" type="text" data-i18n="[placeholder]problem-reports:placeholder-correction-found-content" required="required" placeholder="Found: one small onion">
+                  <label for="content-found" data-i18n="problem-reports:content-found-label">Please tell us what you actually found</label>
+                </div>
+                <button class="btn btn-primary" type="submit" data-i18n="problem-reports:submit-correction">Send correction</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="problem-report-status-modal" class="modal" role="dialog">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <div class="modal-title"></div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body"></div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <div class="container">
+        <div class="row justify-content-evenly">
+          <div class="col-md-2 text-center"><a href="#about-application">About</a></div>
+          <div class="col-md-2 text-center"><a href="#about-vision">Our goals</a></div>
+          <div class="col-md-2 text-center"><a href="https://blog.reciperadar.com/">Blog</a></div>
+          <div class="col-md-2 text-center"><a href="#about-privacy">Privacy</a></div>
+          <div class="col-md-2 text-center"><a href="#about-safety">Safety</a></div>
+          <div class="col-md-2 text-center"><a href="#about-credits">Credits</a></div>
+        </div>
+        <hr>
+        <div class="row justify-content-evenly">
+          <div class="col-md-2 text-center">© 2019 <a href="https://find-and-update.company-information.service.gov.uk/company/SC647817">OpenCulinary C.I.C.</a></div>
+          <div class="col-md-2 text-center" data-i18n="[html]footer:source-code"><a href="https://codeberg.org/openculinary">Source code</a> available under the <a href="#about-license">AGPLv3 license</a></div>
+        </div>
+      </div>
+    </footer>
+    <script integrity="sha512-LAwtVcZXPhBWVFQr9JK27ozsjKIZWJ6Y811gxInOV82L55pvK12upCcTye8dhlVJ5iIllnd4LO0zq9Ue80vxbQ==" crossorigin="anonymous" src="jquery-4.2.0.min.js"></script>
+
+    <script integrity="sha512-S1MjWcGJkwTWrwHk4BWTL877CfirE0NOxFOYsc7g75ZGxbxQ6UAb8MRKPFwQwC05cumGBy2fENGySsrQaWICdA==" crossorigin="anonymous" src="app.c71ebace2d7446ee1ca2.js"></script>
+    <script integrity="sha512-ag6E6w6elvwkp7s1XATLwAvf0ihKgdHeQF11V08snt5I2x3hbT6+nnzvwFzv749X08HdaOVHNDGKghwcXDVd7w==" crossorigin="anonymous" src="feedback.3faf9358a1a41836d4f6.js" async="async"></script>
+    <script integrity="sha512-sclvMGNzq9f0uABEjblh0IBZfprl6E0P6hCmFsloTX49pF8B3VN7WAWlbPUFb13btZ3vic/VbTkmJbzARPNo4Q==" crossorigin="anonymous" src="sw.1d0887b1e61409a10ce9.js" async="async"></script>
+    <!--
+    <script integrity="sha512-hlXIWIJBV1ntJ6aoBbKMaGmLJJvn2+yNHJAhy2nwrPSmEsiY0vLSHD+SC/+hDYQ9bExxs2xql7Ns4bni0PL0JA==" crossorigin="anonymous" src="sw.js"></script>
+    -->
+  
+
+<button class="feedback-btn feedback-bottom-right" data-html2canvas-ignore="true">Feedback</button></body></html>

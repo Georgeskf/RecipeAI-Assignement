@@ -1,0 +1,121 @@
+# Crawl rules for each site. Theme: cooking recipes.
+#
+# Changing what is crawled means editing this file, not the code.
+# Patterns are Python regular expressions matched against the *normalized* URL.
+#
+#   seeds                   pages a crawl starts from (depth 0)
+#   seed_templates          seeds generated from a template, e.g. one URL per page number
+#   allowed_domains         hosts the crawl may visit (subdomains included)
+#   follow_patterns         links the crawler may queue (none = follow nothing)
+#   deny_patterns           links never queued, even if a follow pattern matches
+#   document_patterns       pages turned into cleaned documents; other pages only give links
+#   depth_neutral_patterns  pagination links: following them does not increase the depth
+#   renderer                http (plain request) or browser (headless Chromium, for JavaScript pages)
+#   keep_fragment           keep the #fragment in URLs (single-page apps that route with it)
+#   drop_params             query parameters removed during normalization (they do not change content)
+#   rate_limit_rps / burst  requests per second for the host, shared by ALL workers
+
+defaults:
+  renderer: http
+  rate_limit_rps: 1.0
+  burst: 1
+  max_depth: 3
+  max_pages: 300
+  timeout_s: 20
+  max_retries: 4
+  keep_fragment: false
+
+sites:
+  # ------------------------------------------------------------------ Site A: static HTML
+  wikibooks:
+    name: Wikibooks Cookbook
+    kind: static
+    description: Community cookbook on Wikibooks (MediaWiki, server-rendered). Content under CC BY-SA 4.0.
+    terms_url: https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use
+    seeds:
+      - https://en.wikibooks.org/wiki/Category:Recipes
+    allowed_domains: [en.wikibooks.org]
+    follow_patterns:
+      - '^https://en\.wikibooks\.org/wiki/Cookbook:[^/?]+$'                      # recipe and ingredient pages
+      - '^https://en\.wikibooks\.org/wiki/Category:[^/?]*[Rr]ecipes[^/?]*$'      # recipe categories
+    deny_patterns:
+      # Cookbook navigation pages, not recipes
+      - 'Cookbook:(Table_of_Contents|Recipes|Requested_Recipes|Ingredients|Equipment|Cooking_Techniques|Cuisines|Help|Policy|Manual_of_Style)$'
+    document_patterns:
+      - '^https://en\.wikibooks\.org/wiki/Cookbook:'
+    content_selector: '#mw-content-text .mw-parser-output'
+    title_selector: '#firstHeading'
+    remove_selectors:
+      - .mw-editsection
+      - .navbox
+      - .catlinks
+      - '#toc'
+      - .toc
+      - .noprint
+      - .mw-references-wrap
+      - sup.reference
+      - .mw-empty-elt
+    rate_limit_rps: 1.0
+    max_depth: 3
+    max_pages: 400
+
+  # ------------------------------------------------------------------ Site B: rendered by JavaScript
+  # RecipeRadar is a single-page app: the server sends an empty shell and JavaScript fills in the
+  # recipes. Its pager buttons have no links (href="javascript:void(0)"), so result pages are
+  # generated from a template; the app routes with the #fragment, which is therefore kept.
+  reciperadar:
+    name: RecipeRadar
+    kind: javascript
+    description: Open-source recipe search engine (OpenCulinary, AGPL); results are rendered client-side.
+    terms_url: https://www.reciperadar.com/#about-license
+    renderer: browser
+    keep_fragment: true
+    seed_templates:
+      - template: 'https://www.reciperadar.com/#search&action=search&include={ingredient}&page={page}'
+        values:
+          ingredient: [chickpea, tomato, lentil, spinach, rice, chicken]
+          page: '1-20'
+    allowed_domains: [www.reciperadar.com]
+    follow_patterns: []
+    document_patterns:
+      - '#search&action=search'
+    wait_for_selector: 'tr.recipe a.title'
+    content_selector: '#search table[data-row-attributes] > tbody'
+    remove_selectors:
+      - .star
+      - .report-problem
+      - button
+    rate_limit_rps: 0.5
+    max_depth: 0
+    max_pages: 150
+
+  # ------------------------------------------------------------------ Site C: pagination, 500+ pages
+  # EatFresh.org (California SNAP-Ed, by Leah's Pantry): /find-a-recipe/page/1..48/, 12 recipes per page,
+  # about 566 recipes + 48 listing pages.
+  eatfresh:
+    name: EatFresh.org
+    kind: paginated
+    description: Healthy, low-cost recipes from California's SNAP-Ed program (Gatsby site, server-rendered).
+    terms_url: https://eatfresh.org/terms-and-conditions
+    seeds:
+      - https://eatfresh.org/find-a-recipe/
+    allowed_domains: [eatfresh.org]
+    drop_params: [tab]
+    follow_patterns:
+      - '^https://eatfresh\.org/find-a-recipe/(page/\d+/)?$'
+      - '^https://eatfresh\.org/recipe/[a-z0-9-]+/[a-z0-9-]+/$'
+    document_patterns:
+      - '^https://eatfresh\.org/recipe/'
+    depth_neutral_patterns:
+      - '^https://eatfresh\.org/find-a-recipe/(page/\d+/)?$'
+    content_selector: .column-main
+    title_selector: .column-main h2
+    remove_selectors:
+      - .mini-course-link
+      - .d-print-flex
+      - .action-btns
+      - .like-badge-count
+      - .publication-info .btn
+    rate_limit_rps: 1.0
+    max_depth: 1
+    max_pages: 700

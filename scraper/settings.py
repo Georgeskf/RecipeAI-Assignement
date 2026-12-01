@@ -23,6 +23,7 @@ class Settings:
     )
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
     broker_url: str = field(default_factory=lambda: _env("BROKER_URL", "amqp://scraper:scraper@localhost:5672//"))
+    sites_file: str = field(default_factory=lambda: _env("SITES_FILE", "config/sites.yaml"))
 
     crawler_name: str = field(default_factory=lambda: _env("CRAWLER_NAME", "RecipeAIBot"))
     crawler_contact: str = field(default_factory=lambda: _env("CRAWLER_CONTACT", "your.email@example.com"))
