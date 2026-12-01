@@ -125,6 +125,7 @@ class Crawler:
     def _handle_document(self, out: PageOutcome, result: FetchResult, previous: PageState | None) -> None:
         page = clean_html(result.html, self.site.content_selector, self.site.title_selector,
                           self.site.remove_selectors)
+        page.title = self.site.title_for(out.job.url, page.title)
         digest = content_hash(page)
         out.document, out.content_hash = page, digest
         previous_hash = None if previous is None or previous.removed else previous.content_hash

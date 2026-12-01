@@ -87,6 +87,7 @@ sites:
     document_patterns:
       - '#search&action=search'
     wait_for_selector: 'tr.recipe a.title'
+    title_template: 'RecipeRadar: recipes with {include}, page {page}'   # the app's own title never changes
     content_selector: '#search table[data-row-attributes] > tbody'
     remove_selectors:
       - .star

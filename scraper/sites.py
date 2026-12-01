@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import yaml
 
@@ -119,6 +120,19 @@ class SiteConfig:
             if n and n not in out:
                 out.append(n)
         return out
+
+    def title_for(self, url: str, cleaned_title: str) -> str:
+        """`title_template` (config) filled with the URL's query and #fragment parameters, for pages whose
+        own title is the same everywhere (single-page apps). Falls back to the cleaned title."""
+        template = self.raw.get("title_template")
+        if not template:
+            return cleaned_title
+        parts = urlsplit(url)
+        params = dict(parse_qsl(parts.query)) | dict(parse_qsl(parts.fragment))
+        try:
+            return template.format_map(params)
+        except (KeyError, ValueError):
+            return cleaned_title
 
     @property
     def fields(self) -> dict[str, dict]:
