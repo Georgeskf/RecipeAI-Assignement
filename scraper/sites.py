@@ -120,6 +120,11 @@ class SiteConfig:
                 out.append(n)
         return out
 
+    @property
+    def fields(self) -> dict[str, dict]:
+        """Site-specific fields to extract (config `fields:`, see scraper/extract.py)."""
+        return self.raw.get("fields") or {}
+
     def public(self) -> dict[str, Any]:
         """Settings that are safe to show in the API/UI."""
         return {
