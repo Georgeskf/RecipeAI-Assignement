@@ -119,3 +119,34 @@ sites:
     rate_limit_rps: 1.0
     max_depth: 1
     max_pages: 700
+
+  # ------------------------------------------------------------------ local test sites (container `testserver`)
+  # Used for the failure demos and the scaling benchmark, so the real sites are never stressed.
+  sim:
+    name: Local benchmark site (715 pages)
+    kind: test
+    description: 55 listing pages x 12 generated recipes, served with an artificial delay.
+    seeds: ['http://testserver:8080/sim/recipes?page=1']
+    allowed_domains: [testserver]
+    follow_patterns: ['^http://testserver:8080/sim/(recipes\?page=\d+|recipe/\d+)$']
+    document_patterns: ['^http://testserver:8080/sim/recipe/']
+    depth_neutral_patterns: ['/sim/recipes\?page=\d+$']
+    rate_limit_rps: 10          # deliberately finite: the benchmark shows where it caps the speed-up
+    burst: 2
+    max_depth: 1
+    max_pages: 1000
+
+  faults:
+    name: Local fault injection
+    kind: test
+    description: Pages that are slow, time out, answer 429 or always fail.
+    seeds: ['http://testserver:8080/fault/index']
+    allowed_domains: [testserver]
+    follow_patterns: ['^http://testserver:8080/(fault|private)/']
+    document_patterns: ['^http://testserver:8080/fault/(?!index)']
+    rate_limit_rps: 20
+    burst: 5
+    timeout_s: 3
+    max_retries: 3              # 1 try + 3 retries = 4 attempts, then the dead-letter queue
+    max_depth: 1
+    max_pages: 50
