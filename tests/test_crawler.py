@@ -230,3 +230,13 @@ def test_permanent_error_is_not_retried(site, fake, redis_client):
     with pytest.raises(FetchError):
         run_with_retries(crawler.process, job, max_retries=3, sleep=slept.append)
     assert slept == [] and job.attempt == 1
+
+
+def test_budget_goes_to_content_pages_first(site, fake, redis_client):
+    """Listing page 1 links to page 2 *before* the recipes in the HTML; with a budget of 3 pages
+    the two recipes are still queued, not the second listing page."""
+    fake.pages["/list?page=1"] = (200, '<a href="/list?page=2">next</a> <a href="/recipe/hummus">H</a>'
+                                       '<a href="/recipe/falafel">F</a>', {})
+    crawler, frontier = make_crawler(site, fake, redis_client, max_pages=3)
+    results = crawl_all(crawler, frontier)
+    assert set(results) == {"/list?page=1", "/recipe/hummus", "/recipe/falafel"}

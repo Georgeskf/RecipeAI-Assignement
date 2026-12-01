@@ -95,7 +95,8 @@ class Crawler:
             return out
 
         out.links = extract_links(result.html, result.final_url, self.site.normalize)
-        for link in out.links:
+        # Content pages first, so the page budget is spent on documents before navigation pages.
+        for link in sorted(out.links, key=lambda link: not self.site.is_document(link.url)):
             child = self.frontier.offer(link.url, self.site.child_depth(job.depth, link.url), job.mode)
             if child:
                 out.enqueued.append(child)
