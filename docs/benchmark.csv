@@ -1,0 +1,4 @@
+workers,pages,seconds,pages_per_min,crawl_id,speedup
+1,715,154.9,277.0,ece1c1f9e6e9,1.0
+2,715,77.2,555.7,4465597e8feb,2.01
+4,715,71.7,598.3,c67a6a85fa9a,2.16
