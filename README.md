@@ -11,7 +11,7 @@ data through an authenticated API and a web UI.
 | 1. Environment setup (language, Git, CI, containers, tests) | ✅ done |
 | 2. Scraping module (fetchers, politeness, re-crawls) | ✅ done |
 | 3. Distributed workers and fault tolerance (+ bonus autoscaling) | ✅ done |
-| 4. Data processing and storage | planned |
+| 4. Data processing and storage | ✅ done |
 | 5. API | planned |
 | 6. Web UI | planned |
 
@@ -114,6 +114,56 @@ the shared cache.
 | Throttling (429) | crawl `faults`: `/fault/throttled` answers 429 + `Retry-After: 4` twice | `retry in 5.1s (Retry-After 4s)`, then `done` |
 | URL that always fails | crawl `faults`: `/fault/always-500` | 4 attempts with growing waits, then `DEAD-LETTER after 4 attempts`; `dlq retry` sends it back |
 
+## Data processing and storage (Task 4)
+
+Everything about one processed page is written to PostgreSQL in **one transaction** (`scraper/storage.py`),
+safe to repeat (a job may run twice):
+
+| Table | What it keeps |
+|---|---|
+| `pages` | one row per URL: `active` or **`removed`** (pages that disappear are marked, never deleted), latest ETag / Last-Modified, content hash, current version |
+| `fetches` | every download: **HTTP status, fetch time**, duration, renderer, final URL, validators; one per page per crawl |
+| `raw_contents` | the **raw HTML** (as fetched, or as rendered by the browser), stored once per distinct content (SHA-256) |
+| `documents` | **one row per version**: title, content blocks (JSON), site fields, plain text, content hash, crawl time; old versions are kept |
+| `document_tables` | every table of a version as **rows and columns** (the extra content type) |
+| `links` | for every page: **source page, target URL, link text**, internal or external, first/last seen |
+| `rejected_documents` | cleaned pages that failed the schema, with the **reason** (also logged) |
+
+* **Cleaning** keeps the page structure as ordered blocks: headings (with level), paragraphs, lists,
+  tables and preformatted text; scripts, styles, navigation, footers, ads and hidden elements are removed.
+* **Schema** (`scraper/schema.py`, Pydantic): url, site, title (1-500 chars), at least one valid block,
+  64-hex content hash that must match the title + blocks, crawl time, version >= 1, site fields.
+  Blocks are a tagged union (a heading needs a level 1-6, a list at least one item, a table a row or header).
+* **Site-specific fields** (`fields:` in `config/sites.yaml`, `scraper/extract.py`), extracted with selectors:
+
+  | Site | Fields |
+  |---|---|
+  | Wikibooks | servings and time (infobox), ingredients and steps (lists under the headings), categories |
+  | EatFresh | ready in, servings, ingredients, steps, calories, diet labels |
+  | RecipeRadar | number of results, and per recipe (10 per page): title, source URL, author, ingredients, quantities, calories |
+
+* **Versioning**: a re-crawl creates a new version only when the content hash changed. An **incremental**
+  crawl also re-checks every page already stored, so a deleted page is found (404) and marked removed.
+  Demo on the local `editable` site (files in `testserver/editable/`):
+
+  ```bash
+  docker compose exec api python -m scraper.admin crawl start --site editable --wait                 # v1 x3
+  # edit testserver/editable/hummus.html, delete tabbouleh.html
+  docker compose exec api python -m scraper.admin crawl start --site editable --incremental --wait   # hummus v2, tabbouleh removed, manakish 304
+  ```
+
+### Sample data export
+
+[`sample-data/`](sample-data/) holds 100 cleaned documents per site from real crawls
+(`wikibooks.jsonl`, `eatfresh.jsonl`, `reciperadar.jsonl`) and `editable.jsonl`, whose hummus page has
+two versions. Each line is one document: URL, title, version, crawl time, content hash, blocks,
+site fields, tables, links and the full version history. `summary.json` has the counts.
+
+```bash
+docker compose exec api python scripts/export_sample.py --per-site 100 --out /tmp/sample-data
+docker compose cp api:/tmp/sample-data ./sample-data
+```
+
 ## Scaling benchmark
 
 The same 715 pages of the local `sim` site (55 listing pages + 660 recipes, 200 ms server latency,
@@ -136,6 +186,12 @@ and 4 workers reach 598. From that point extra workers only wait for the rate li
 is politeness towards the site, not CPU or the number of workers. That is the intended behaviour
 (the assignment's "8 workers, 1 request/second" rule). More workers still pay off when a crawl covers
 several sites, because each site has its own limit.
+
+**Known limitation: one shared queue.** All sites share the `crawl` queue, and a worker holds a job while it
+waits for that site's rate limit. When a slow site (RecipeRadar, 1 page / 2 s) has many jobs at the front of
+the queue, workers spend that time waiting for it while jobs of faster sites wait behind them. Crawling the
+three real sites at once took 4-9 minutes instead of about 3. One queue per site (and workers subscribed to
+all of them) would remove this head-of-line blocking.
 
 **Bonus, autoscaling:** `docker compose --profile autoscale up -d` starts a container that reads the
 `crawl` queue (ready + unacknowledged jobs) from the RabbitMQ management API every 10 s and runs
@@ -211,6 +267,9 @@ The unit tests read saved files in [`tests/fixtures/`](tests/fixtures/) and neve
 | `test_jobs.py` | PostgreSQL bookkeeping is idempotent: duplicate rows, duplicate deliveries, killed workers, one dead-letter entry per URL, crawl completion, retry from the dead-letter queue | real PostgreSQL |
 | `test_tasks.py` | the Celery task: whole crawl, duplicate delivery skipped, killed worker's job repaired, 429 retried after `Retry-After`, dead-letter queue after 4 attempts | real PostgreSQL, fake site |
 | `test_autoscaler.py` | worker count from queue length, cooldown before scaling down, RabbitMQ API call | none |
+| `test_schema.py` | real cleaned pages are valid; missing title, no blocks, bad URL, bad version, wrong hash, unknown fields and bad blocks are rejected with a reason | real pages |
+| `test_extract.py` | site fields on saved pages: EatFresh, Wikibooks recipe (infobox + sections), RecipeRadar (10 recipes per page) | real pages |
+| `test_storage.py` | PostgreSQL storage: raw HTML, fetches, versions, removed and returning pages, tables, links, raw HTML stored once, recording twice is idempotent, rejected documents, unlinked deleted pages found | real PostgreSQL, fake site |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
 **lint** (ruff) and **test** (pytest, with a PostgreSQL service) in parallel, then **build**
@@ -234,16 +293,20 @@ scraper/links.py          link extraction (URL + link text)
 scraper/frontier.py       shared seen-set, depth and page budget
 scraper/cleaning.py       HTML -> ordered content blocks + content hash
 scraper/change.py         change detection (content hash, ETag / Last-Modified)
-scraper/state.py          per-page validators, content hash and version (Redis until Task 4)
+scraper/state.py          per-page state in Redis (single-process debug command only)
 scraper/crawler.py        the pipeline for one URL, and retries
 scraper/crawl.py          single-process crawl command (debugging)
-scraper/db/               PostgreSQL tables and setup (crawls, crawl_urls, dead_letters)
+scraper/db/               PostgreSQL tables and setup
 scraper/jobs.py           idempotent crawl bookkeeping and the dead-letter queue
+scraper/storage.py        pages, fetches, raw HTML, document versions, tables, links (PostgreSQL)
+scraper/schema.py         document schema (Pydantic)
+scraper/extract.py        site-specific fields with selectors
 scraper/control.py        start a crawl, retry a dead letter, queue length, active workers
 scraper/admin.py          admin command line
 scraper/autoscaler.py     bonus: scale workers on queue length
 testserver/               local test site: benchmark pages and failures on demand
-scripts/                  kill-worker demo, scaling benchmark
+scripts/                  kill-worker demo, scaling benchmark, sample export
+sample-data/              exported documents (deliverable)
 scraper/api/main.py       FastAPI app (/health with queue length and active workers for now)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats
 tests/                    unit tests and saved HTML / robots.txt fixtures
