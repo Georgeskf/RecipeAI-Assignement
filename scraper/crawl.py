@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
                 stats["failed"] += 1
                 log.error("FAILED after %d attempts: %s (%s)", job.attempt, job.url, exc)
                 continue
+            crawler.state.record(out)
             queue.extend(out.enqueued)
             stats[out.skipped or (out.change.value if out.change else "links_only")] += 1
             log.info("%s", out.summary())

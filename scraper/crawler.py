@@ -1,5 +1,9 @@
 """Processing one URL: the scraping pipeline.
 
+This module only *decides*; it writes nothing about the page. The caller then passes the outcome to
+the store's record() (PostgreSQL in the workers, Redis in the single-process debug command), which
+saves the raw page, the new version, tables and links in one go.
+
     robots.txt allows it?  -> no: skip
     wait for the shared per-domain rate limit
     fetch (plain HTTP or headless browser, per site), conditional on a re-crawl
@@ -48,6 +52,7 @@ class PageOutcome:
     candidates: list[CrawlJob] = field(default_factory=list)   # every in-scope child (new or already seen)
     enqueued: list[CrawlJob] = field(default_factory=list)     # children queued for the first time
     fetch: FetchResult | None = None
+    previous: PageState | None = None            # what was stored about this page before this fetch
     waited_s: float = 0.0                        # time spent waiting for the rate limit
 
     def summary(self) -> str:
@@ -82,14 +87,13 @@ class Crawler:
         out.waited_s = self.limiter.wait(host_of(url), self.site.rate_limit_rps, self.site.burst,
                                          self.robots.crawl_delay(url))
         previous = self.state.get(url)
+        out.previous = previous
         result = self._fetch(url, previous, job.mode)        # FetchError goes up to the caller
         out.fetch, out.status = result, result.status
 
         if result.status == 304 or result.status in (404, 410):
             out.change = detect_change(result.status, None, previous.content_hash if previous else None)
-            if out.change is ChangeKind.REMOVED:
-                previous.removed = True                     # marked removed, history kept
-                self.state.save(previous)
+            out.version = previous.version if previous else None
             return out
         if result.html is None:
             out.skipped = "not_html"
@@ -132,12 +136,8 @@ class Crawler:
                 out.skipped, out.duplicate_of = "duplicate", owner
                 return
         if out.change in (ChangeKind.NEW, ChangeKind.CHANGED):
-            version = (previous.version if previous else 0) + 1
-            self.state.save(PageState(out.job.url, digest, result.etag, result.last_modified, version))
-            out.version = version
-        elif previous:                                    # unchanged: refresh validators only
-            previous.etag, previous.last_modified = result.etag, result.last_modified
-            self.state.save(previous)
+            out.version = (previous.version if previous else 0) + 1
+        elif previous:
             out.version = previous.version
 
 

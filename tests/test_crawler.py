@@ -93,6 +93,7 @@ def crawl_all(crawler, frontier, mode="full"):
     queue, outcomes = list(frontier.seed_jobs(mode)), []
     while queue:
         out = crawler.process(queue.pop(0))
+        crawler.state.record(out)
         outcomes.append(out)
         queue.extend(out.enqueued)
     return {o.job.url.replace("https://recipes.test", ""): o for o in outcomes}
