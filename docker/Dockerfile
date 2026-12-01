@@ -1,5 +1,5 @@
 # One Dockerfile, two images (build targets):
-#   app    - the API (and later the scheduler/test server): small Python image, no browser
+#   app    - API, migrations, scheduler, test server: small Python image, no browser
 #   worker - the crawl worker: Microsoft's Playwright image (Ubuntu 24.04 + Python 3.12), which ships
 #            headless Chromium and its system libraries for the Playwright version in requirements.txt
 # Each component still runs in its own container; docker-compose.yml picks the target per service.
@@ -20,6 +20,7 @@ RUN pip install -r requirements.txt
 
 COPY config ./config
 COPY scraper ./scraper
+COPY testserver ./testserver
 
 # Do not run as root inside the container.
 RUN useradd --create-home --uid 1000 app && chown -R app /app
@@ -48,4 +49,4 @@ COPY scraper ./scraper
 RUN chown -R pwuser /app
 USER pwuser
 
-CMD ["sh", "-c", "exec celery -A scraper.worker.celery_app worker --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]
+CMD ["sh", "-c", "exec celery -A scraper.worker.celery_app worker -Q crawl,maintenance --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]
