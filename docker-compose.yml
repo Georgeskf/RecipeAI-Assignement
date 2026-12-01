@@ -7,6 +7,7 @@
 x-app-env: &app-env
   DATABASE_URL: postgresql://${POSTGRES_USER:-scraper}:${POSTGRES_PASSWORD:-scraper}@postgres:5432/${POSTGRES_DB:-scraper}
   REDIS_URL: redis://redis:6379/0
+  SITES_FILE: /app/config/sites.yaml
   BROKER_URL: amqp://${RABBITMQ_USER:-scraper}:${RABBITMQ_PASSWORD:-scraper}@rabbitmq:5672//
   CRAWLER_NAME: ${CRAWLER_NAME:-RecipeAIBot}
   CRAWLER_CONTACT: ${CRAWLER_CONTACT:-your.email@example.com}
@@ -15,7 +16,7 @@ x-app-env: &app-env
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-app-image: &app-image
-  build: { context: ., dockerfile: docker/Dockerfile }
+  build: { context: ., dockerfile: docker/Dockerfile, target: app }
   image: recipeai-app
   pull_policy: build          # always built from this repo, never pulled from Docker Hub
 
@@ -76,9 +77,14 @@ services:
 
   worker:
     # No container_name and no published ports, so `--scale worker=N` can start N copies.
-    <<: *app-image
-    command: ["sh", "-c", "exec celery -A scraper.worker.celery_app worker --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]
-    environment: *app-env
+    # Built on the Playwright image: has headless Chromium for JavaScript-rendered sites.
+    build: { context: ., dockerfile: docker/Dockerfile, target: worker }
+    image: recipeai-worker
+    pull_policy: build
+    environment:
+      <<: *app-env
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+    shm_size: 512mb           # Chromium needs more shared memory than Docker's default 64 MB
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

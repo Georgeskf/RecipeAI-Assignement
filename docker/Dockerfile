@@ -1,8 +1,11 @@
-# One image for the Python components. Each component still runs in its own container:
-# docker-compose.yml starts the same image with a different command (API server or Celery worker).
-# The worker gets its own image with a headless browser in Task 2 (JavaScript-rendered pages).
+# One Dockerfile, two images (build targets):
+#   app    - the API (and later the scheduler/test server): small Python image, no browser
+#   worker - the crawl worker: Microsoft's Playwright image (Ubuntu 24.04 + Python 3.12), which ships
+#            headless Chromium and its system libraries for the Playwright version in requirements.txt
+# Each component still runs in its own container; docker-compose.yml picks the target per service.
 
-FROM python:3.12-slim-bookworm
+# ------------------------------------------------------------------ app
+FROM python:3.12-slim-bookworm AS app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -15,6 +18,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+COPY config ./config
 COPY scraper ./scraper
 
 # Do not run as root inside the container.
@@ -23,3 +27,25 @@ USER app
 
 EXPOSE 8000
 CMD ["uvicorn", "scraper.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# ------------------------------------------------------------------ worker
+FROM mcr.microsoft.com/playwright/python:v1.48.0-noble AS worker
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_BREAK_SYSTEM_PACKAGES=1
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+
+COPY config ./config
+COPY scraper ./scraper
+
+# The image's non-root user
+RUN chown -R pwuser /app
+USER pwuser
+
+CMD ["sh", "-c", "exec celery -A scraper.worker.celery_app worker --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]
