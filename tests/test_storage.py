@@ -47,6 +47,8 @@ def crawl(site, fake, db_engine, redis_client, mode="full"):
     crawler = Crawler(site, Frontier(redis_client, crawl_id, site), RobotsCache(redis_client, http.fetch_text, UA),
                       RateLimiter(redis_client), store, http)
     queue, results = crawler.frontier.seed_jobs(mode), {}
+    if mode == "incremental":                     # as scraper.control.start_crawl does
+        queue += crawler.frontier.known_jobs(store.known_urls(), mode)
     while queue:
         out = crawler.process(queue.pop(0))
         store.record(out, crawl_id)
@@ -152,3 +154,13 @@ def test_invalid_document_is_rejected_with_reason(site, fake, db_engine, redis_c
         rejected = s.scalar(select(RejectedDocument).where(RejectedDocument.crawl_id == crawl_id))
     assert rejected.url.endswith("/falafel")
     assert "title" in rejected.reason and "blocks" in rejected.reason
+
+
+def test_deleted_page_that_nothing_links_to_is_still_marked_removed(site, fake, db_engine, redis_client):
+    crawl(site, fake, db_engine, redis_client)
+    del fake.pages["/recipe/tabbouleh"]
+    fake.pages["/list?page=2"] = (200, '<a href="/list?page=1">prev</a>', {})   # link gone too
+    _, results = crawl(site, fake, db_engine, redis_client, mode="incremental")
+    assert results["/recipe/tabbouleh"].change is ChangeKind.REMOVED
+    with session_scope(db_engine) as s:
+        assert s.scalar(select(Page.status).where(Page.url.like("%/tabbouleh"))) == "removed"
