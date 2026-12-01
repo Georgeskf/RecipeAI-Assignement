@@ -146,7 +146,7 @@ sites:
     document_patterns: ['^http://testserver:8080/fault/(?!index)']
     rate_limit_rps: 20
     burst: 5
-    timeout_s: 3
+    timeout_s: 10               # "slow" (8 s) succeeds, "timeout-then-ok" (hangs 30 s) times out
     max_retries: 3              # 1 try + 3 retries = 4 attempts, then the dead-letter queue
     max_depth: 1
     max_pages: 50

@@ -86,6 +86,7 @@ def test_retry_from_dead_letter_queue(store, crawl_id):
     again = store.retry_dead_letter(dl.id)
     assert again.url == j.url and again.crawl_id == crawl_id
     assert store.progress(crawl_id) == {"pending": 1, "total": 1}
+    assert store.attempts(j) == 0                                  # a full set of retries again
     assert store.get_crawl(crawl_id).status == "running"          # crawl reopened
     assert store.retry_dead_letter(dl.id) is None                  # cannot be retried twice
     assert store.dead_letters() == []                              # no longer listed as failed

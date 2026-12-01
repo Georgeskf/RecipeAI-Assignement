@@ -22,6 +22,7 @@ from celery.signals import worker_process_init, worker_process_shutdown
 from ..backoff import backoff_delay
 from ..fetcher import FetchError
 from ..frontier import CrawlJob
+from ..logging_setup import quiet_libraries
 from ..settings import get_settings
 from .celery_app import app
 from .context import close_context, get_context
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 
 @worker_process_init.connect
 def _start_worker_process(**_):
+    quiet_libraries()
     get_context().heartbeat.start()
 
 

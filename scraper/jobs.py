@@ -183,6 +183,8 @@ class CrawlStore:
             dl.status, dl.retried_at = "retried", _now()
             s.execute(update(CrawlUrl)
                       .where(CrawlUrl.crawl_id == dl.crawl_id, CrawlUrl.url_hash == dl.url_hash)
-                      .values(status="pending", queued_at=_now(), updated_at=_now(), finished_at=None))
+                      # attempts back to 0: the URL gets a full set of retries again (the site may be fixed)
+                      .values(status="pending", attempts=0, queued_at=_now(), updated_at=_now(),
+                              finished_at=None))
             s.execute(update(Crawl).where(Crawl.id == dl.crawl_id).values(status="running", finished_at=None))
             return CrawlJob(dl.crawl_id, dl.site_id, dl.url, dl.depth, 0, dl.mode)

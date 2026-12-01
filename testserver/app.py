@@ -28,7 +28,7 @@ RECIPES = int(os.environ.get("TESTSERVER_RECIPES", "660"))
 PER_PAGE = 12
 LISTING_PAGES = (RECIPES + PER_PAGE - 1) // PER_PAGE
 SLOW_S = float(os.environ.get("TESTSERVER_SLOW_S", "8"))
-HANG_S = 30                 # longer than the faults site's 3 s timeout
+HANG_S = 30                 # longer than the faults site's 10 s timeout
 FAIL_TIMES = 2              # timeout-then-ok and throttled fail this many times, then succeed
 
 app = FastAPI(title="RecipeAI local test server")
@@ -103,8 +103,9 @@ def fault_index() -> str:
                                    f"<p><a href='/private/secret'>private (robots.txt says no)</a></p>")
 
 
-def fault_page(name: str, attempt: int) -> HTMLResponse:
-    return HTMLResponse(page(name, f"<h1>Fault page: {name}</h1><p>Served on request {attempt}.</p>"))
+def fault_page(name: str) -> HTMLResponse:
+    # same content on every request, so a page fetched twice (e.g. after a killed worker) is "unchanged"
+    return HTMLResponse(page(name, f"<h1>Fault page: {name}</h1><p>This page answered normally.</p>"))
 
 
 @app.get("/fault/{name}")
@@ -121,7 +122,7 @@ async def fault(name: str) -> Response:
         return PlainTextResponse("Internal server error", status_code=500)
     elif name not in FAULT_PAGES:
         return PlainTextResponse("Not found", status_code=404)
-    return fault_page(name, n)
+    return fault_page(name)
 
 
 @app.get("/fault-stats")
