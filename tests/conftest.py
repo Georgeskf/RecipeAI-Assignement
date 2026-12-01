@@ -21,3 +21,14 @@ def fixture_text():
 @pytest.fixture
 def user_agent() -> str:
     return USER_AGENT
+
+
+ROOT = Path(__file__).parent.parent
+
+
+@pytest.fixture(scope="session")
+def sites():
+    """The real site configuration from config/sites.yaml."""
+    from scraper.sites import load_sites
+
+    return load_sites(ROOT / "config" / "sites.yaml")

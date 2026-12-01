@@ -158,6 +158,22 @@ def _table(table: Tag) -> Block | None:
     return block
 
 
+# Elements that never appear inside a cell of a real data table, but do inside layout tables.
+_LAYOUT_CELL_CONTENT = ["table", "div", "ul", "ol", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+
+def _is_layout_table(table: Tag) -> bool:
+    """A table whose cells hold other tables, lists, headings or <div> blocks is layout, not data.
+
+    Data tables (nutrition facts, infoboxes) keep text in their cells; layout tables (old-style
+    page grids, card lists) put whole sections in them.
+    """
+    for cell in table.find_all(["td", "th"]):
+        if cell.find(_LAYOUT_CELL_CONTENT):
+            return True
+    return False
+
+
 class _BlockBuilder:
     def __init__(self) -> None:
         self.blocks: list[Block] = []
@@ -177,9 +193,10 @@ class _BlockBuilder:
             if not isinstance(child, Tag):
                 continue
             name = child.name
-            if name in INLINE:
+            if name in INLINE and not child.find(BLOCK_LEVEL):
                 self._inline.append(child.get_text())
                 continue
+            # an inline element that wraps blocks (<span><h3>..</h3><div>..</div></span>) is a container
             self.flush()
             if name in HEADINGS:
                 text = collapse(child.get_text())
@@ -198,8 +215,8 @@ class _BlockBuilder:
                 items = [i for i in items if i]
                 if items:
                     self.blocks.append({"type": "list", "ordered": False, "items": items})
-            elif name == "table" and child.find("table"):
-                # A table that holds another table is page layout, not data: look inside its cells.
+            elif name == "table" and _is_layout_table(child):
+                # A table used for page layout, not data: look inside its cells.
                 self.walk(child)
                 self.flush()
             elif name == "table":

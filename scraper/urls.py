@@ -25,7 +25,7 @@ TRACKING_PREFIXES = ("utm_",)
 # every other escape is kept but upper-cased (%2f -> %2F).
 _UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 _PERCENT = re.compile(r"%([0-9A-Fa-f]{2})")
-_NOT_CRAWLABLE = ("mailto:", "javascript:", "tel:", "data:", "ftp:", "#")
+_NOT_CRAWLABLE = ("mailto:", "javascript:", "tel:", "data:", "ftp:")
 
 
 def _normalize_percent(path: str) -> str:
@@ -53,17 +53,30 @@ def _remove_dot_segments(path: str) -> str:
     return result if result.startswith("/") else "/" + result
 
 
-def normalize_url(url: str | None, base: str | None = None) -> str | None:
+def normalize_url(
+    url: str | None,
+    base: str | None = None,
+    *,
+    keep_fragment: bool = False,
+    drop_params: tuple[str, ...] | list[str] = (),
+) -> str | None:
     """Return the canonical absolute form of `url`, or None if it is not a crawlable http(s) URL.
 
     Steps: resolve against `base`, lower-case scheme and host, drop the default port,
     resolve dot segments, normalize percent-encoding, drop tracking parameters,
     sort the remaining query parameters and drop the #fragment.
+
+    Per-site options (from config/sites.yaml):
+      keep_fragment: keep "#..." for single-page apps that route with it (otherwise it only
+                     points inside a page and is dropped)
+      drop_params:   extra query parameters that do not change the content (e.g. "tab")
     """
     if url is None:
         return None
     url = url.strip()
     if not url or url.lower().startswith(_NOT_CRAWLABLE):
+        return None
+    if url.startswith("#") and not (keep_fragment and base):
         return None
     if base:
         url = urljoin(base, url)
@@ -87,14 +100,18 @@ def normalize_url(url: str | None, base: str | None = None) -> str | None:
 
     path = _normalize_percent(_remove_dot_segments(parts.path or "/"))
 
+    dropped = {p.lower() for p in drop_params}
     query_pairs = sorted(
         (k, v)
         for k, v in parse_qsl(parts.query, keep_blank_values=True)
-        if k.lower() not in TRACKING_PARAMS and not k.lower().startswith(TRACKING_PREFIXES)
+        if k.lower() not in TRACKING_PARAMS
+        and not k.lower().startswith(TRACKING_PREFIXES)
+        and k.lower() not in dropped
     )
     query = urlencode(query_pairs, quote_via=quote, safe="-._~")
+    fragment = parts.fragment if keep_fragment else ""  # normally removed: it only points inside the page
 
-    return urlunsplit((scheme, netloc, path, query, ""))  # "" = fragment removed
+    return urlunsplit((scheme, netloc, path, query, fragment))
 
 
 def url_hash(url: str) -> str:
