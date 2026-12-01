@@ -32,3 +32,13 @@ def sites():
     from scraper.sites import load_sites
 
     return load_sites(ROOT / "config" / "sites.yaml")
+
+
+@pytest.fixture
+def redis_client():
+    """In-memory Redis with Lua scripting (fakeredis), so tests need no Redis server."""
+    import fakeredis
+
+    client = fakeredis.FakeRedis()
+    yield client
+    client.flushall()
