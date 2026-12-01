@@ -25,7 +25,7 @@ from ..ratelimit import RateLimiter
 from ..robots import RobotsCache
 from ..settings import get_settings
 from ..sites import SiteConfig, get_site
-from ..state import PageStateStore
+from ..storage import PostgresStore
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ class WorkerContext:
     def crawler(self, site: SiteConfig, crawl: Crawl) -> Crawler:
         frontier = Frontier(self.redis, crawl.id, site, crawl.max_pages)
         browser = self.browser() if site.renderer == "browser" else None
-        return Crawler(site, frontier, self.robots(), self.limiter, PageStateStore(self.redis, site.id),
+        return Crawler(site, frontier, self.robots(), self.limiter, PostgresStore(site, self.store.engine),
                        self.http(site.timeout_s), browser)
 
     def close(self) -> None:

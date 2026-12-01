@@ -1,6 +1,6 @@
 """Database tables (SQLAlchemy 2.0).
 
-Task 3 needs three tables to run crawls on many workers:
+Running crawls on many workers (Task 3):
 
   crawls        one row per crawl (site, mode, status)
   crawl_urls    one row per URL of a crawl: pending -> running -> done / failed (+ attempts, errors).
@@ -9,14 +9,37 @@ Task 3 needs three tables to run crawls on many workers:
   dead_letters  URLs that failed after all retries, with the last error and the attempt count;
                 admins can send them back to the queue. UNIQUE (crawl_id, url_hash) as well.
 
-Documents, versions, raw pages and links are added in Task 4.
+Data (Task 4):
+
+  pages               one row per URL of a site: active/removed, latest validators and content hash,
+                      current version. A page that disappears is marked removed, never deleted.
+  fetches             every download: HTTP status, fetch time, duration, renderer, raw HTML (by hash).
+                      UNIQUE (crawl_id, page_id): a job that runs twice records one fetch per crawl.
+  raw_contents        raw HTML, stored once per distinct content (SHA-256): re-crawls of an unchanged
+                      page do not store the same HTML again.
+  documents           one row per *version* of a page: title, blocks (JSON), site fields, plain text.
+                      UNIQUE (page_id, version); old versions are kept.
+  document_tables     every table of a document version as rows and columns.
+  links               links found on a page: source page, target URL, link text.
+  rejected_documents  cleaned pages that failed the schema, with the reason.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -83,3 +106,110 @@ class DeadLetter(Base):
     status: Mapped[str] = mapped_column(String(16), default="failed")      # failed | retried
     failed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     retried_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Page(Base):
+    __tablename__ = "pages"
+    __table_args__ = (UniqueConstraint("site_id", "url_hash", name="uq_page"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    site_id: Mapped[str] = mapped_column(String(64), index=True)
+    url_hash: Mapped[str] = mapped_column(String(40))
+    url: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="active")      # active | removed
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[int | None] = mapped_column(Integer)
+    etag: Mapped[str | None] = mapped_column(Text)
+    last_modified: Mapped[str | None] = mapped_column(Text)
+    content_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    current_version: Mapped[int] = mapped_column(Integer, default=0)
+    current_document_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class RawContent(Base):
+    __tablename__ = "raw_contents"
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    html: Mapped[str] = mapped_column(Text)
+    size: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Fetch(Base):
+    __tablename__ = "fetches"
+    __table_args__ = (UniqueConstraint("crawl_id", "page_id", name="uq_fetch_per_crawl"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="SET NULL"))
+    status_code: Mapped[int] = mapped_column(Integer)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    elapsed_ms: Mapped[int | None] = mapped_column(Integer)
+    renderer: Mapped[str] = mapped_column(String(16))
+    final_url: Mapped[str | None] = mapped_column(Text)
+    etag: Mapped[str | None] = mapped_column(Text)
+    last_modified: Mapped[str | None] = mapped_column(Text)
+    raw_sha256: Mapped[str | None] = mapped_column(ForeignKey("raw_contents.sha256"))
+    outcome: Mapped[str | None] = mapped_column(String(32))
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("page_id", "version", name="uq_document_version"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    site_id: Mapped[str] = mapped_column(String(64), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(Text)
+    blocks: Mapped[list] = mapped_column(JSONB)
+    fields: Mapped[dict] = mapped_column(JSONB, default=dict)
+    text: Mapped[str] = mapped_column(Text)                 # plain text of the blocks (for search)
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)
+    crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="SET NULL"))
+    fetch_id: Mapped[int | None] = mapped_column(ForeignKey("fetches.id", ondelete="SET NULL"))
+
+
+class DocumentTable(Base):
+    __tablename__ = "document_tables"
+    __table_args__ = (UniqueConstraint("document_id", "position", name="uq_document_table"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)          # n-th table of the document
+    caption: Mapped[str | None] = mapped_column(Text)
+    header: Mapped[list | None] = mapped_column(JSONB)
+    rows: Mapped[list] = mapped_column(JSONB)
+    n_rows: Mapped[int] = mapped_column(Integer)
+    n_cols: Mapped[int] = mapped_column(Integer)
+
+
+class Link(Base):
+    __tablename__ = "links"
+    __table_args__ = (UniqueConstraint("source_page_id", "target_url_hash", name="uq_link"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    source_page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    target_url: Mapped[str] = mapped_column(Text)
+    target_url_hash: Mapped[str] = mapped_column(String(40), index=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    internal: Mapped[bool] = mapped_column(Boolean)         # target on one of the site's domains
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RejectedDocument(Base):
+    __tablename__ = "rejected_documents"
+    __table_args__ = (UniqueConstraint("crawl_id", "url_hash", name="uq_rejected"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="SET NULL"))
+    site_id: Mapped[str] = mapped_column(String(64), index=True)
+    url_hash: Mapped[str] = mapped_column(String(40))
+    url: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    rejected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
