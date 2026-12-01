@@ -42,3 +42,23 @@ def redis_client():
     client = fakeredis.FakeRedis()
     yield client
     client.flushall()
+
+
+@pytest.fixture
+def db_engine():
+    """A real PostgreSQL (TEST_DATABASE_URL), emptied before each test. Skipped when not configured."""
+    import os
+
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL not set (PostgreSQL integration test)")
+    from sqlalchemy import create_engine
+
+    from scraper.db.models import Base
+    from scraper.db.session import sqlalchemy_url
+
+    engine = create_engine(sqlalchemy_url(url))
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    yield engine
+    engine.dispose()
