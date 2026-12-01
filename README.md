@@ -10,7 +10,7 @@ data through an authenticated API and a web UI.
 |---|---|
 | 1. Environment setup (language, Git, CI, containers, tests) | ✅ done |
 | 2. Scraping module (fetchers, politeness, re-crawls) | ✅ done |
-| 3. Distributed workers and fault tolerance | planned |
+| 3. Distributed workers and fault tolerance (+ bonus autoscaling) | ✅ done |
 | 4. Data processing and storage | planned |
 | 5. API | planned |
 | 6. Web UI | planned |
@@ -55,7 +55,7 @@ Requirements: Docker with Docker Compose.
 
 ```bash
 cp .env.example .env          # optional: every value has a development default
-docker compose up --build     # starts postgres, redis, rabbitmq, api and one worker
+docker compose up --build     # postgres, redis, rabbitmq, migrate, api, worker, scheduler, testserver
 ```
 
 | URL | What |
@@ -63,22 +63,85 @@ docker compose up --build     # starts postgres, redis, rabbitmq, api and one wo
 | http://localhost:8000/health | Health check: database, Redis and queue reachable |
 | http://localhost:8000/docs | OpenAPI / Swagger documentation |
 | http://localhost:15672 | RabbitMQ management UI (user/password from `.env`, default `scraper`/`scraper`) |
+| http://localhost:8080 | Local test server (benchmark site and failure pages) |
 | `localhost:5433` | PostgreSQL for psql or DBeaver |
 
-## Running a crawl (Task 2)
+## Running crawls
 
-Until the job queue arrives in Task 3, a crawl runs in a single worker container:
+Crawls are distributed: every URL is one job in RabbitMQ, and any worker container can take it.
 
 ```bash
-docker compose up -d redis
-docker compose run --rm worker python -m scraper.crawl --site eatfresh --max-pages 30
-docker compose run --rm worker python -m scraper.crawl --site reciperadar --max-pages 5     # headless browser
-docker compose run --rm worker python -m scraper.crawl --site wikibooks --max-pages 10
-docker compose run --rm worker python -m scraper.crawl --site wikibooks --max-pages 10 --incremental
+docker compose up -d --scale worker=3
+docker compose exec api python -m scraper.admin crawl start --site eatfresh            # prints the crawl id
+docker compose exec api python -m scraper.admin crawl start --site wikibooks --incremental --wait
+docker compose exec api python -m scraper.admin crawl status <crawl-id>
+docker compose exec api python -m scraper.admin workers      # queue length + live workers
+docker compose exec api python -m scraper.admin dlq list     # dead-letter queue
+docker compose exec api python -m scraper.admin dlq retry <id>
+docker compose logs -f worker                                # one line per page
 ```
 
-Each line of output is one page: status, what happened (`new`, `changed`, `unchanged`,
-`not_modified`, `removed`, `links only`, `robots`, `duplicate`), depth, how many links were queued.
+Sites: `wikibooks`, `reciperadar`, `eatfresh`, and the local `sim` (benchmark) and `faults` (failure demos).
+The API (Task 5) and the dashboard (Task 6) will offer the same actions. For debugging, a crawl can
+also run in one process: `docker compose run --rm worker python -m scraper.crawl --site eatfresh --max-pages 30`.
+
+## Distributed workers and fault tolerance (Task 3)
+
+**Queue: RabbitMQ with Celery** (rejected alternative: **Redis lists / BullMQ-style queues**).
+RabbitMQ is a real message broker: a job stays in the queue until a worker *acknowledges* it, and a
+worker that disappears (its TCP connection closes) gets its unacknowledged jobs handed to another
+worker immediately. Celery adds retries with countdowns and routing on top. A Redis list would need
+all of this rebuilt by hand (visibility timeouts, re-queuing of lost jobs), and Redis is already busy as
+the shared cache.
+
+| Mechanism | Where |
+|---|---|
+| Workers are separate, stateless containers sharing only RabbitMQ, Redis and PostgreSQL | `docker-compose.yml`, `scraper/worker/` |
+| `acks_late` + `reject_on_worker_lost` + prefetch 1: a job is acknowledged only after it finished | `scraper/worker/celery_app.py` |
+| Idempotent writes: `UNIQUE (crawl_id, url_hash)`, `INSERT ... ON CONFLICT`, finished jobs skipped when delivered again, progress counted from rows | `scraper/jobs.py` |
+| A redelivered job re-queues links the dead worker had marked as seen but not yet published | `scraper/worker/tasks.py` |
+| Retries: exponential backoff + jitter, never sooner than `Retry-After`; after `max_retries` -> dead-letter queue | `scraper/worker/tasks.py`, `scraper/backoff.py` |
+| Dead-letter queue: URL, last error, error kind, HTTP status, attempt count; retry re-queues with a full set of retries | `dead_letters` table, `scraper.admin dlq` |
+| Scheduler: re-publishes pending URLs whose message was lost, marks finished crawls | `scheduler` service |
+| Heartbeats: every worker writes `worker:alive:<host>` (10 s TTL) -> active workers in `/health` | `scraper/worker/context.py` |
+
+### Failure scenarios (all reproducible on the local test server)
+
+| Scenario | How | What you see |
+|---|---|---|
+| Worker killed mid-task | `./scripts/demo_kill_worker.sh` (with 3 workers) | the worker fetching the 8 s page is `docker kill`ed; another worker finishes it: one row, `done`, `attempts = 2` |
+| Network timeout | crawl `faults`: `/fault/timeout-then-ok` hangs 30 s twice (timeout 10 s) | `timeout after 10.0s ... retry in 1.3s`, again, then `done` with 3 attempts |
+| Throttling (429) | crawl `faults`: `/fault/throttled` answers 429 + `Retry-After: 4` twice | `retry in 5.1s (Retry-After 4s)`, then `done` |
+| URL that always fails | crawl `faults`: `/fault/always-500` | 4 attempts with growing waits, then `DEAD-LETTER after 4 attempts`; `dlq retry` sends it back |
+
+## Scaling benchmark
+
+The same 715 pages of the local `sim` site (55 listing pages + 660 recipes, 200 ms server latency,
+shared limit of 10 requests/second) crawled with 1, 2 and 4 workers: `python3 scripts/benchmark.py`
+(writes [`docs/benchmark.csv`](docs/benchmark.csv) and the chart below).
+
+| Workers | Time | Pages/min | Speed-up |
+|---|---|---|---|
+| 1 | 154.9 s | 277 | x1.00 |
+| 2 | 77.2 s | 556 | x2.01 |
+| 4 | 71.7 s | 598 | x2.16 |
+
+![Scaling benchmark](docs/benchmark.svg)
+
+**Where the speed-up stops, and why.** One worker spends about 215 ms per page (200 ms waiting for the
+server + parsing and bookkeeping), so it manages about 4.6 pages/s. Two workers double that to 9.3 pages/s:
+the work is spread evenly and the speed-up is linear (x2.01). Four workers *could* do about 18 pages/s,
+but the per-site rate limit shared by all workers allows only **10 requests/second = 600 pages/minute**,
+and 4 workers reach 598. From that point extra workers only wait for the rate limit: the bottleneck
+is politeness towards the site, not CPU or the number of workers. That is the intended behaviour
+(the assignment's "8 workers, 1 request/second" rule). More workers still pay off when a crawl covers
+several sites, because each site has its own limit.
+
+**Bonus, autoscaling:** `docker compose --profile autoscale up -d` starts a container that reads the
+`crawl` queue (ready + unacknowledged jobs) from the RabbitMQ management API every 10 s and runs
+`docker compose up --scale worker=N` with `N = ceil(load / 25)` between `AUTOSCALE_MIN` and `AUTOSCALE_MAX`.
+It scales up at once and down only after 60 s of low load; scaling down is safe because Celery finishes
+the current job and unfinished jobs are re-delivered (`scraper/autoscaler.py`).
 
 ### How a URL is processed
 
@@ -121,7 +184,8 @@ No secrets are committed; `.env` is in `.gitignore`.
 ```bash
 pip install -r requirements-dev.txt     # Python 3.12
 ruff check .                            # linter
-pytest -v                               # unit tests
+pytest -v                               # unit tests (PostgreSQL tests are skipped...)
+TEST_DATABASE_URL=postgresql://scraper:scraper@localhost:5433/scraper_test pytest   # ...unless a database is given
 ```
 
 Or without a local Python:
@@ -144,15 +208,19 @@ The unit tests read saved files in [`tests/fixtures/`](tests/fixtures/) and neve
 | `test_backoff.py` | exponential backoff, jitter, cap, `Retry-After` (seconds and dates) | none |
 | `test_politeness.py` | rate limit shared by 8 workers (and real threads), per-host limits, burst, Crawl-delay; robots.txt fetched once for all workers | Wikibooks robots.txt |
 | `test_crawler.py` | the whole pipeline on a fake site: robots, seen-set shared by two workers, depth, budget, re-crawl (304 / changed / removed), duplicates, retries | fake site |
+| `test_jobs.py` | PostgreSQL bookkeeping is idempotent: duplicate rows, duplicate deliveries, killed workers, one dead-letter entry per URL, crawl completion, retry from the dead-letter queue | real PostgreSQL |
+| `test_tasks.py` | the Celery task: whole crawl, duplicate delivery skipped, killed worker's job repaired, 429 retried after `Retry-After`, dead-letter queue after 4 attempts | real PostgreSQL, fake site |
+| `test_autoscaler.py` | worker count from queue length, cooldown before scaling down, RabbitMQ API call | none |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
-**lint** (ruff) and **test** (pytest) in parallel, then **build** (`docker compose build`) when both pass.
+**lint** (ruff) and **test** (pytest, with a PostgreSQL service) in parallel, then **build**
+(`docker compose build`, all images) when both pass.
 
 ## Project layout
 
 ```
 docker-compose.yml        all containers; `--scale worker=N`
-docker/Dockerfile         two images: app (API) and worker (with headless Chromium)
+docker/Dockerfile         images: app (API, scheduler, test server), worker (headless Chromium), autoscaler
 .env.example              every setting, with safe placeholder values
 config/sites.yaml         per-site crawl rules
 scraper/settings.py       settings from environment variables
@@ -168,9 +236,16 @@ scraper/cleaning.py       HTML -> ordered content blocks + content hash
 scraper/change.py         change detection (content hash, ETag / Last-Modified)
 scraper/state.py          per-page validators, content hash and version (Redis until Task 4)
 scraper/crawler.py        the pipeline for one URL, and retries
-scraper/crawl.py          single-process crawl command
-scraper/api/main.py       FastAPI app (/health for now)
-scraper/worker/           Celery app shared by all worker containers
+scraper/crawl.py          single-process crawl command (debugging)
+scraper/db/               PostgreSQL tables and setup (crawls, crawl_urls, dead_letters)
+scraper/jobs.py           idempotent crawl bookkeeping and the dead-letter queue
+scraper/control.py        start a crawl, retry a dead letter, queue length, active workers
+scraper/admin.py          admin command line
+scraper/autoscaler.py     bonus: scale workers on queue length
+testserver/               local test site: benchmark pages and failures on demand
+scripts/                  kill-worker demo, scaling benchmark
+scraper/api/main.py       FastAPI app (/health with queue length and active workers for now)
+scraper/worker/           Celery app, crawl task, per-worker context and heartbeats
 tests/                    unit tests and saved HTML / robots.txt fixtures
 .github/workflows/ci.yml  CI pipeline
 ```

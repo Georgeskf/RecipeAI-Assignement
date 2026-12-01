@@ -45,7 +45,8 @@ class PageOutcome:
     version: int | None = None
     duplicate_of: str | None = None
     links: list[Link] = field(default_factory=list)
-    enqueued: list[CrawlJob] = field(default_factory=list)
+    candidates: list[CrawlJob] = field(default_factory=list)   # every in-scope child (new or already seen)
+    enqueued: list[CrawlJob] = field(default_factory=list)     # children queued for the first time
     fetch: FetchResult | None = None
     waited_s: float = 0.0                        # time spent waiting for the rate limit
 
@@ -97,7 +98,11 @@ class Crawler:
         out.links = extract_links(result.html, result.final_url, self.site.normalize)
         # Content pages first, so the page budget is spent on documents before navigation pages.
         for link in sorted(out.links, key=lambda link: not self.site.is_document(link.url)):
-            child = self.frontier.offer(link.url, self.site.child_depth(job.depth, link.url), job.mode)
+            depth = self.site.child_depth(job.depth, link.url)
+            if depth > self.site.max_depth or not self.site.in_scope(link.url):
+                continue
+            out.candidates.append(CrawlJob(job.crawl_id, job.site_id, link.url, depth, 0, job.mode))
+            child = self.frontier.offer(link.url, depth, job.mode)
             if child:
                 out.enqueued.append(child)
 

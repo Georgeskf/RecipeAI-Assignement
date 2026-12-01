@@ -13,6 +13,9 @@ x-app-env: &app-env
   CRAWLER_CONTACT: ${CRAWLER_CONTACT:-your.email@example.com}
   CRAWLER_INFO_URL: ${CRAWLER_INFO_URL:-https://github.com/Georgeskf/RecipeAI-Assignement}
   FETCH_TIMEOUT_S: ${FETCH_TIMEOUT_S:-20}
+  BACKOFF_BASE_S: ${BACKOFF_BASE_S:-2}
+  BACKOFF_CAP_S: ${BACKOFF_CAP_S:-120}
+  STALE_TASK_SECONDS: ${STALE_TASK_SECONDS:-600}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
 x-app-image: &app-image
@@ -28,7 +31,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-scraper}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scraper}
       POSTGRES_DB: ${POSTGRES_DB:-scraper}
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: [postgres-data:/var/lib/postgresql/data]
     ports: ["${POSTGRES_HOST_PORT:-5433}:5432"]   # 5433 on the host avoids clashing with a local Postgres
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scraper} -d ${POSTGRES_DB:-scraper}"]
@@ -39,7 +42,7 @@ services:
   redis:                      # shared state for all workers: seen-set, rate limiter, robots.txt cache
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
-    volumes: [redisdata:/data]
+    volumes: [redis-data:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -51,7 +54,7 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-scraper}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-scraper}
-    volumes: [rabbitdata:/var/lib/rabbitmq]
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
     ports: ["15672:15672"]    # management UI: http://localhost:15672
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
@@ -60,14 +63,23 @@ services:
       retries: 30
 
   # ------------------------------------------------------------------ application
+  migrate:                    # creates the tables once, then exits (safe to run again)
+    <<: *app-image
+    environment: *app-env
+    command: ["python", "-m", "scraper.db.init"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
   api:
     <<: *app-image
     environment: *app-env
     ports: ["8000:8000"]      # http://localhost:8000/health and /docs
-    depends_on:
+    depends_on: &depends-on-infra
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -85,15 +97,52 @@ services:
       <<: *app-env
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
     shm_size: 512mb           # Chromium needs more shared memory than Docker's default 64 MB
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
+    depends_on: *depends-on-infra
     init: true                # forwards signals and reaps child processes
     stop_grace_period: 30s    # warm shutdown: finish the current job before stopping
     restart: unless-stopped
 
+  scheduler:                  # periodic safety jobs: re-publish lost jobs, mark finished crawls
+    <<: *app-image
+    environment: *app-env
+    command: ["celery", "-A", "scraper.worker.celery_app", "beat", "--loglevel=INFO",
+              "-s", "/tmp/celerybeat-schedule"]
+    depends_on: *depends-on-infra
+    restart: unless-stopped
+
+  testserver:                 # local site for the failure demos and the benchmark: http://localhost:8080
+    <<: *app-image
+    environment:
+      TESTSERVER_LATENCY_MS: ${TESTSERVER_LATENCY_MS:-200}
+      TESTSERVER_RECIPES: ${TESTSERVER_RECIPES:-660}
+    command: ["uvicorn", "testserver.app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "warning"]
+    ports: ["8080:8080"]
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ bonus: autoscaling
+  # docker compose --profile autoscale up -d
+  autoscaler:
+    build: { context: ., dockerfile: docker/Dockerfile, target: autoscaler }
+    image: recipeai-autoscaler
+    pull_policy: build
+    profiles: ["autoscale"]
+    environment:
+      RABBITMQ_API_URL: http://${RABBITMQ_USER:-scraper}:${RABBITMQ_PASSWORD:-scraper}@rabbitmq:15672/api
+      AUTOSCALE_MIN: ${AUTOSCALE_MIN:-1}
+      AUTOSCALE_MAX: ${AUTOSCALE_MAX:-6}
+      AUTOSCALE_TASKS_PER_WORKER: ${AUTOSCALE_TASKS_PER_WORKER:-25}
+      AUTOSCALE_INTERVAL_S: ${AUTOSCALE_INTERVAL_S:-10}
+      AUTOSCALE_COOLDOWN_S: ${AUTOSCALE_COOLDOWN_S:-60}
+      PROJECT_DIR: /project
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # to start and stop worker containers
+      - .:/project:ro                               # docker-compose.yml and .env, read-only
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    restart: unless-stopped
+
+# Named differently from the earlier RecipeAI project (pgdata, ...) so the two never share data.
 volumes:
-  pgdata:
-  redisdata:
-  rabbitdata:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:

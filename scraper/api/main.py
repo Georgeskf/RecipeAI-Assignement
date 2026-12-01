@@ -1,5 +1,5 @@
-"""HTTP API (FastAPI). Task 1 only exposes /health; the crawl, document and search
-endpoints with authentication are added in Task 5.
+"""HTTP API (FastAPI). For now only /health; the crawl, document and search endpoints with
+authentication are added in Task 5.
 
 OpenAPI docs are generated automatically at /docs.
 """
@@ -11,6 +11,7 @@ import redis
 from fastapi import FastAPI
 from kombu import Connection
 
+from .. import control
 from ..logging_setup import setup_logging
 from ..settings import get_settings
 
@@ -33,11 +34,22 @@ def _ping_queue(url: str) -> None:
 
 @app.get("/health", tags=["system"])
 def health() -> dict:
-    """Public health check: can the API reach the database, the cache and the queue?"""
+    """Public health check: database, cache and queue reachable; jobs waiting; workers alive."""
     s = get_settings()
     checks = {
         "database": _check(lambda: psycopg.connect(s.database_url, connect_timeout=2).close()),
         "redis": _check(lambda: redis.Redis.from_url(s.redis_url, socket_timeout=2).ping()),
         "queue": _check(lambda: _ping_queue(s.broker_url)),
     }
-    return {"status": "ok" if all(checks.values()) else "degraded", **checks}
+    result = {"status": "ok" if all(checks.values()) else "degraded", **checks}
+    result["queue_length"] = _safe(control.queue_length)
+    workers = _safe(control.active_workers)
+    result["active_workers"] = len(workers) if workers is not None else None
+    return result
+
+
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:
+        return None

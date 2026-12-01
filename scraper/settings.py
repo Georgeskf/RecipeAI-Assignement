@@ -32,6 +32,12 @@ class Settings:
     )
 
     fetch_timeout_s: float = field(default_factory=lambda: float(_env("FETCH_TIMEOUT_S", "20")))
+    backoff_base_s: float = field(default_factory=lambda: float(_env("BACKOFF_BASE_S", "2")))
+    backoff_cap_s: float = field(default_factory=lambda: float(_env("BACKOFF_CAP_S", "120")))
+    stale_task_seconds: int = field(default_factory=lambda: int(_env("STALE_TASK_SECONDS", "600")))
+    rabbitmq_api_url: str = field(
+        default_factory=lambda: _env("RABBITMQ_API_URL", "http://scraper:scraper@localhost:15672/api")
+    )
     queue_name: str = field(default_factory=lambda: _env("CRAWL_QUEUE", "crawl"))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
 

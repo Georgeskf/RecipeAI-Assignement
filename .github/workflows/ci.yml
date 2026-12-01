@@ -1,6 +1,6 @@
 # Runs on every push and pull request:
 #   lint  -> ruff (code style and likely bugs)
-#   test  -> pytest (unit tests on saved HTML files, no network)
+#   test  -> pytest (unit tests on saved HTML files, no network; PostgreSQL service for integration tests)
 #   build -> docker compose build (every container image), only if lint and test passed
 name: CI
 
@@ -20,6 +20,15 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:                     # real PostgreSQL for the idempotency / dead-letter tests
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: scraper, POSTGRES_PASSWORD: scraper, POSTGRES_DB: scraper_test }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U scraper" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://scraper:scraper@localhost:5432/scraper_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,4 +42,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q     # docker-compose.yml is valid
-      - run: docker compose build         # every image builds
+      - run: docker compose --profile autoscale build   # every image builds (autoscaler included)
