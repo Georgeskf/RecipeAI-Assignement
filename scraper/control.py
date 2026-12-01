@@ -16,6 +16,7 @@ from .frontier import Frontier
 from .jobs import CrawlStore
 from .settings import get_settings
 from .sites import get_site
+from .storage import PostgresStore
 from .worker.context import HEARTBEAT_PREFIX
 
 
@@ -32,7 +33,10 @@ def start_crawl(site_id: str, mode: str = "full", max_pages: int | None = None,
     site = get_site(site_id)
     store = store or CrawlStore()
     crawl_id = store.create_crawl(site.id, mode, max_pages or site.max_pages)
-    jobs = Frontier(_redis(), crawl_id, site, max_pages or site.max_pages).seed_jobs(mode)
+    frontier = Frontier(_redis(), crawl_id, site, max_pages or site.max_pages)
+    jobs = frontier.seed_jobs(mode)
+    if mode == "incremental":   # also re-check every page we already have
+        jobs += frontier.known_jobs(PostgresStore(site, store.engine).known_urls(), mode)
     store.add_pending(jobs)
     publish(jobs)
     return crawl_id

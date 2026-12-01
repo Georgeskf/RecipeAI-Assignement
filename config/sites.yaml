@@ -176,3 +176,16 @@ sites:
     max_retries: 3              # 1 try + 3 retries = 4 attempts, then the dead-letter queue
     max_depth: 1
     max_pages: 50
+
+  editable:
+    name: Local editable pages (versioning demo)
+    kind: test
+    description: HTML files from testserver/editable/; edit or delete one between crawls.
+    seeds: ['http://testserver:8080/editable/']
+    allowed_domains: [testserver]
+    follow_patterns: ['^http://testserver:8080/editable/[a-z0-9-]+\.html$']
+    document_patterns: ['^http://testserver:8080/editable/[a-z0-9-]+\.html$']
+    rate_limit_rps: 20
+    burst: 5
+    max_depth: 1
+    max_pages: 50

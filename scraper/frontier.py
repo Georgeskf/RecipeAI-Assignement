@@ -67,6 +67,13 @@ class Frontier:
         return [CrawlJob(self.crawl_id, self.site.id, url, 0, 0, mode)
                 for url in self.site.all_seeds() if self._try_add(url) == QUEUED]
 
+    def known_jobs(self, urls: list[str], mode: str) -> list[CrawlJob]:
+        """Incremental re-crawl: pages stored earlier are checked again even if nothing links to them
+        any more (that is how a deleted page is found and marked removed). Queued at max depth, so
+        they are re-checked without widening the crawl."""
+        return [CrawlJob(self.crawl_id, self.site.id, url, self.site.max_depth, 0, mode)
+                for url in urls if self._try_add(url) == QUEUED]
+
     def offer(self, url: str, depth: int, mode: str = "full") -> CrawlJob | None:
         """A link found on a page: returns a job if it should be crawled, None otherwise."""
         if depth > self.site.max_depth or not self.site.in_scope(url):

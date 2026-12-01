@@ -62,6 +62,13 @@ class PostgresStore:
             return s.scalar(select(Page.url).where(Page.site_id == self.site.id, Page.status == "active",
                                                    Page.content_hash == content_hash).limit(1))
 
+    def known_urls(self) -> list[str]:
+        """Active pages with at least one stored version (re-checked by incremental crawls)."""
+        with session_scope(self.engine) as s:
+            query = select(Page.url).where(Page.site_id == self.site.id, Page.status == "active",
+                                           Page.current_version > 0).order_by(Page.id)
+            return list(s.scalars(query))
+
     # ------------------------------------------------------------------ writing a processed page
 
     def record(self, out, crawl_id: str | None = None) -> None:

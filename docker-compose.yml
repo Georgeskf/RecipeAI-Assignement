@@ -115,7 +115,9 @@ services:
     environment:
       TESTSERVER_LATENCY_MS: ${TESTSERVER_LATENCY_MS:-200}
       TESTSERVER_RECIPES: ${TESTSERVER_RECIPES:-660}
+      EDITABLE_DIR: /editable
     command: ["uvicorn", "testserver.app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "warning"]
+    volumes: ["./testserver/editable:/editable:ro"]   # edit these files between crawls -> new versions
     ports: ["8080:8080"]
     restart: unless-stopped
 
