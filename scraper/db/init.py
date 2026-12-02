@@ -1,17 +1,32 @@
-"""Create the tables. Run once at startup by the `migrate` container; safe to run again (idempotent)."""
+"""Prepare the database. Run once at startup by the `migrate` container; safe to run again (idempotent).
+
+    1. create the tables that do not exist yet
+    2. add what later tasks added to existing tables (a database created before Task 5 has no
+       full-text column yet; CREATE TABLE IF NOT EXISTS does not change existing tables)
+    3. create the API accounts from the environment (ADMIN_* and VIEWER_*), or update their password
+"""
 
 from __future__ import annotations
 
 import logging
 import time
 
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from ..auth import UserStore
 from ..logging_setup import setup_logging
-from .models import Base
+from ..settings import get_settings
+from .models import SEARCH_VECTOR_SQL, Base
 from .session import get_engine
 
 log = logging.getLogger(__name__)
+
+UPGRADES = [
+    f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS search_vector tsvector "
+    f"GENERATED ALWAYS AS ({SEARCH_VECTOR_SQL}) STORED",
+    "CREATE INDEX IF NOT EXISTS ix_documents_search ON documents USING gin (search_vector)",
+]
 
 
 def wait_for_db(timeout_s: float = 60) -> None:
@@ -27,10 +42,32 @@ def wait_for_db(timeout_s: float = 60) -> None:
             time.sleep(2)
 
 
+def upgrade(engine=None) -> None:
+    with (engine or get_engine()).begin() as conn:
+        for statement in UPGRADES:
+            conn.execute(text(statement))
+
+
+def seed_users(store: UserStore | None = None) -> list[str]:
+    """The admin and viewer accounts named in the environment. An account without a password is skipped."""
+    s, store = get_settings(), store or UserStore()
+    created = []
+    for username, password, role in ((s.admin_username, s.admin_password, "admin"),
+                                     (s.viewer_username, s.viewer_password, "viewer")):
+        if username and password:
+            store.save(username, password, role)
+            created.append(f"{username} ({role})")
+        else:
+            log.warning("no password set for the %s account: it was not created", role)
+    return created
+
+
 def main() -> None:
     setup_logging()
     wait_for_db()
     Base.metadata.create_all(get_engine())   # CREATE TABLE IF NOT EXISTS for every model
+    upgrade()
+    log.info("accounts ready: %s", ", ".join(seed_users()) or "none")
     log.info("database ready")
 
 

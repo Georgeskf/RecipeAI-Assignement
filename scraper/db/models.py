@@ -22,6 +22,13 @@ Data (Task 4):
   document_tables     every table of a document version as rows and columns.
   links               links found on a page: source page, target URL, link text.
   rejected_documents  cleaned pages that failed the schema, with the reason.
+
+API (Task 5):
+
+  users               API accounts: username, password hash (scrypt), role admin | viewer.
+  documents.search_vector
+                      full-text index: a tsvector computed by PostgreSQL from the title (weight A) and
+                      the text (weight B), with a GIN index, so /search never scans with LIKE '%term%'.
 """
 
 from __future__ import annotations
@@ -31,6 +38,7 @@ from datetime import UTC, datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Computed,
     DateTime,
     ForeignKey,
     Index,
@@ -39,8 +47,13 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# The full-text index of a document: title words weigh more (A) than body words (B). 'english' reduces
+# words to their stem, so "chickpeas" finds "chickpea" and "baking" finds "bake".
+SEARCH_VECTOR_SQL = ("setweight(to_tsvector('english', coalesce(title, '')), 'A') || "
+                     "setweight(to_tsvector('english', coalesce(text, '')), 'B')")
 
 
 def utcnow() -> datetime:
@@ -157,7 +170,10 @@ class Fetch(Base):
 
 class Document(Base):
     __tablename__ = "documents"
-    __table_args__ = (UniqueConstraint("page_id", "version", name="uq_document_version"),)
+    __table_args__ = (
+        UniqueConstraint("page_id", "version", name="uq_document_version"),
+        Index("ix_documents_search", "search_vector", postgresql_using="gin"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
@@ -172,6 +188,8 @@ class Document(Base):
     crawled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="SET NULL"))
     fetch_id: Mapped[int | None] = mapped_column(ForeignKey("fetches.id", ondelete="SET NULL"))
+    # computed and kept up to date by PostgreSQL itself (GENERATED ALWAYS ... STORED)
+    search_vector = mapped_column(TSVECTOR, Computed(SEARCH_VECTOR_SQL, persisted=True), deferred=True)
 
 
 class DocumentTable(Base):
@@ -200,6 +218,16 @@ class Link(Base):
     internal: Mapped[bool] = mapped_column(Boolean)         # target on one of the site's domains
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(String(16))                        # admin | viewer
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class RejectedDocument(Base):
