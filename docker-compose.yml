@@ -17,6 +17,12 @@ x-app-env: &app-env
   BACKOFF_CAP_S: ${BACKOFF_CAP_S:-120}
   STALE_TASK_SECONDS: ${STALE_TASK_SECONDS:-600}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me-in-the-env-file}
+  TOKEN_TTL_MINUTES: ${TOKEN_TTL_MINUTES:-720}
+  ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+  VIEWER_USERNAME: ${VIEWER_USERNAME:-viewer}
+  VIEWER_PASSWORD: ${VIEWER_PASSWORD:-viewer}
 
 x-app-image: &app-image
   build: { context: ., dockerfile: docker/Dockerfile, target: app }

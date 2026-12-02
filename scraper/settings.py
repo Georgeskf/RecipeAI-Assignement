@@ -41,6 +41,16 @@ class Settings:
     queue_name: str = field(default_factory=lambda: _env("CRAWL_QUEUE", "crawl"))
     log_level: str = field(default_factory=lambda: _env("LOG_LEVEL", "INFO"))
 
+    # API authentication (Task 5): signed tokens and the two accounts created at startup
+    jwt_secret: str = field(
+        default_factory=lambda: _env("JWT_SECRET", "dev-only-secret-change-me-in-the-env-file")
+    )
+    token_ttl_minutes: int = field(default_factory=lambda: int(_env("TOKEN_TTL_MINUTES", "720")))
+    admin_username: str = field(default_factory=lambda: _env("ADMIN_USERNAME", "admin"))
+    admin_password: str = field(default_factory=lambda: _env("ADMIN_PASSWORD", ""))
+    viewer_username: str = field(default_factory=lambda: _env("VIEWER_USERNAME", "viewer"))
+    viewer_password: str = field(default_factory=lambda: _env("VIEWER_PASSWORD", ""))
+
     @property
     def user_agent(self) -> str:
         """Descriptive User-Agent with a contact address, as the assignment's compliance rules require."""

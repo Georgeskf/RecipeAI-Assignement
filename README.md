@@ -12,7 +12,7 @@ data through an authenticated API and a web UI.
 | 2. Scraping module (fetchers, politeness, re-crawls) | ✅ done |
 | 3. Distributed workers and fault tolerance (+ bonus autoscaling) | ✅ done |
 | 4. Data processing and storage | ✅ done |
-| 5. API | planned |
+| 5. API (roles, OpenAPI, full-text search) | ✅ done |
 | 6. Web UI | planned |
 
 ## The three sites
@@ -61,7 +61,7 @@ docker compose up --build     # postgres, redis, rabbitmq, migrate, api, worker,
 | URL | What |
 |---|---|
 | http://localhost:8000/health | Health check: database, Redis and queue reachable |
-| http://localhost:8000/docs | OpenAPI / Swagger documentation |
+| http://localhost:8000/docs | API with OpenAPI / Swagger documentation; **Authorize** with `admin`/`admin` or `viewer`/`viewer` (change them in `.env`) |
 | http://localhost:15672 | RabbitMQ management UI (user/password from `.env`, default `scraper`/`scraper`) |
 | http://localhost:8080 | Local test server (benchmark site and failure pages) |
 | `localhost:5433` | PostgreSQL for psql or DBeaver |
@@ -82,7 +82,7 @@ docker compose logs -f worker                                # one line per page
 ```
 
 Sites: `wikibooks`, `reciperadar`, `eatfresh`, and the local `sim` (benchmark) and `faults` (failure demos).
-The API (Task 5) and the dashboard (Task 6) will offer the same actions. For debugging, a crawl can
+The API (`POST /crawls`, `/dlq`, see below) offers the same actions. For debugging, a crawl can
 also run in one process: `docker compose run --rm worker python -m scraper.crawl --site eatfresh --max-pages 30`.
 
 ## Distributed workers and fault tolerance (Task 3)
@@ -163,6 +163,53 @@ site fields, tables, links and the full version history. `summary.json` has the 
 docker compose exec api python scripts/export_sample.py --per-site 100 --out /tmp/sample-data
 docker compose cp api:/tmp/sample-data ./sample-data
 ```
+
+## API (Task 5)
+
+**FastAPI**, documented with OpenAPI: interactive docs at http://localhost:8000/docs, the schema at
+`/openapi.json` (rejected alternative: **Flask**: no built-in request validation or OpenAPI document; both
+come for free from FastAPI's type hints and Pydantic models, which the project already uses for the schema).
+
+**Authentication.** `POST /auth/login` with a username and password returns a **JWT** (signed with
+`JWT_SECRET`, expires after `TOKEN_TTL_MINUTES`); every other request sends it as
+`Authorization: Bearer <token>`. The token is stateless, so any API container can check it; the role is
+read from the `users` table on each request, so a changed role or a deleted account applies at once.
+Passwords are stored as **scrypt** hashes with a random salt. The `migrate` container creates the
+`admin` and `viewer` accounts from `ADMIN_*` / `VIEWER_*` in `.env` at every start; more accounts:
+`docker compose exec api python -m scraper.admin user add --username alice --role viewer`.
+
+No token -> **401**; a viewer calling an admin endpoint -> **403**. Admins can call every viewer endpoint.
+
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `POST /auth/login`, `GET /auth/me` | - / viewer | Log in (form fields `username`, `password`); who am I |
+| `POST /crawls` | admin | Start a crawl: `{"site": "eatfresh", "mode": "full" \| "incremental", "max_pages": 100}` |
+| `GET /crawls`, `GET /crawls/{id}` | viewer | Crawls with progress; one crawl's URLs per status, outcomes, documents saved, errors, rejected pages |
+| `GET /pages/{id}/raw` | viewer | Raw HTML and fetch details (status, time, duration, renderer, ETag); `?fetch_id=` for an older fetch |
+| `GET /documents` | viewer | Current version of every page; filters `site`, `status`, `title`, `min_version`, `has_field`; `sort`, `order`, `page`, `page_size` |
+| `GET /documents/{id}` | viewer | Blocks, site fields, tables, links on the page, and crawled pages linking to it |
+| `GET /documents/{id}/versions` | viewer | Every version, with blocks added and removed compared with the previous one |
+| `GET /search?q=` | viewer | Full-text search with highlighted snippets; `site`, `page`, `page_size`, `include_removed` |
+| `GET /dlq`, `POST /dlq/{id}/retry` | admin | Failed jobs (URL, last error, attempts); send one back to the queue |
+| `GET /sites`, `GET /stats` | viewer | Sites with page counts; queue length, workers, running crawls, failed jobs (for the dashboard) |
+| `GET /health` | public | Database, Redis and queue reachable; queue length; active workers |
+
+```bash
+TOKEN=$(curl -s -X POST localhost:8000/auth/login -d username=admin -d password=admin | jq -r .access_token)
+curl -s -X POST localhost:8000/crawls -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+     -d '{"site": "editable", "mode": "incremental"}'
+curl -s "localhost:8000/search?q=chickpea%20lemon&site=eatfresh" -H "Authorization: Bearer $TOKEN"
+```
+
+**Full-text search** uses PostgreSQL's own index, not `LIKE '%term%'`: each document has a `tsvector`
+column computed by PostgreSQL from the title (weight A) and the text (weight B), with a **GIN index**
+(`documents.search_vector`). The query goes through `websearch_to_tsquery`, so users can type
+`chickpea lemon`, `"olive oil"`, `soup -tomato` or `rice or quinoa`; the English configuration matches
+word stems ("chickpeas" finds "chickpea"). Results are ordered by `ts_rank_cd` (title matches first) and
+`ts_headline` cuts the snippets. Snippets are HTML-safe: the page text is escaped and only `<mark>` tags
+are added. Only the current version of each page is searched. (Rejected alternative: **Elasticsearch /
+OpenSearch**: better relevance tuning, but one more service to run and keep in sync with PostgreSQL; the
+built-in index is enough for a few thousand documents and is always consistent with the data.)
 
 ## Scaling benchmark
 
@@ -269,6 +316,9 @@ The unit tests read saved files in [`tests/fixtures/`](tests/fixtures/) and neve
 | `test_autoscaler.py` | worker count from queue length, cooldown before scaling down, RabbitMQ API call | none |
 | `test_schema.py` | real cleaned pages are valid; missing title, no blocks, bad URL, bad version, wrong hash, unknown fields and bad blocks are rejected with a reason | real pages |
 | `test_extract.py` | site fields on saved pages: EatFresh, Wikibooks recipe (infobox + sections), RecipeRadar (10 recipes per page) | real pages |
+| `test_auth.py` | password hashes (salted, constant-time check), tokens (expired, other secret, forged role), roles | none (+ real PostgreSQL for accounts) |
+| `test_api.py` | every endpoint: 401 without token, 403 for viewers on admin endpoints, crawls, raw pages, document filters and pages, versions, search (stems, ranking, phrases, exclusions, site filter, safe snippets, GIN index used), dead-letter retry, OpenAPI | real PostgreSQL |
+| `test_db_init.py` | an older database gets the full-text column at startup; accounts come from the environment | real PostgreSQL |
 | `test_storage.py` | PostgreSQL storage: raw HTML, fetches, versions, removed and returning pages, tables, links, raw HTML stored once, recording twice is idempotent, rejected documents, unlinked deleted pages found | real PostgreSQL, fake site |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
@@ -307,7 +357,9 @@ scraper/autoscaler.py     bonus: scale workers on queue length
 testserver/               local test site: benchmark pages and failures on demand
 scripts/                  kill-worker demo, scaling benchmark, sample export
 sample-data/              exported documents (deliverable)
-scraper/api/main.py       FastAPI app (/health with queue length and active workers for now)
+scraper/auth.py           API accounts: scrypt password hashes, JWT tokens, roles
+scraper/search.py         full-text search (PostgreSQL tsvector + GIN index), safe snippets
+scraper/api/              FastAPI app: main.py, deps.py (login + roles), schemas.py, routes/ (one file per area)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats
 tests/                    unit tests and saved HTML / robots.txt fixtures
 .github/workflows/ci.yml  CI pipeline

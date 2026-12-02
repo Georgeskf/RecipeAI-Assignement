@@ -5,16 +5,19 @@
     python -m scraper.admin dlq list
     python -m scraper.admin dlq retry ID
     python -m scraper.admin workers
+    python -m scraper.admin user add --username alice --role viewer     (asks for the password)
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import sys
 import time
 
 from . import control
+from .auth import ROLES, UserStore
 from .jobs import CrawlStore
 
 
@@ -42,7 +45,17 @@ def main(argv: list[str] | None = None) -> int:
     dlq.add_parser("list")
     dlq.add_parser("retry").add_argument("id", type=int)
     sub.add_parser("workers")
+    user = sub.add_parser("user").add_subparsers(dest="action", required=True)
+    add = user.add_parser("add", help="create an API account, or change its password and role")
+    add.add_argument("--username", required=True)
+    add.add_argument("--role", choices=ROLES, required=True)
+    add.add_argument("--password", help="default: asked without showing it")
     args = parser.parse_args(argv)
+
+    if args.cmd == "user":
+        UserStore().save(args.username, args.password or getpass.getpass("password: "), args.role)
+        print(f"saved {args.username} ({args.role})")
+        return 0
 
     store = CrawlStore()
     if args.cmd == "crawl" and args.action == "start":
