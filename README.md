@@ -13,7 +13,7 @@ data through an authenticated API and a web UI.
 | 3. Distributed workers and fault tolerance (+ bonus autoscaling) | ✅ done |
 | 4. Data processing and storage | ✅ done |
 | 5. API (roles, OpenAPI, full-text search) | ✅ done |
-| 6. Web UI | planned |
+| 6. Web UI (login, dashboard, search, document page) | ✅ done |
 
 ## The three sites
 
@@ -55,11 +55,15 @@ Requirements: Docker with Docker Compose.
 
 ```bash
 cp .env.example .env          # optional: every value has a development default
-docker compose up --build     # postgres, redis, rabbitmq, migrate, api, worker, scheduler, testserver
+docker compose up --build     # postgres, redis, rabbitmq, migrate, api, worker, scheduler, testserver, ui
 ```
+
+Then open **http://localhost:3000** and log in as `admin` / `admin` or `viewer` / `viewer`
+(development defaults; set `ADMIN_PASSWORD` and `VIEWER_PASSWORD` in `.env`).
 
 | URL | What |
 |---|---|
+| http://localhost:3000 | **Web UI**: dashboard, search, documents |
 | http://localhost:8000/health | Health check: database, Redis and queue reachable |
 | http://localhost:8000/docs | API with OpenAPI / Swagger documentation; **Authorize** with `admin`/`admin` or `viewer`/`viewer` (change them in `.env`) |
 | http://localhost:15672 | RabbitMQ management UI (user/password from `.env`, default `scraper`/`scraper`) |
@@ -211,6 +215,42 @@ are added. Only the current version of each page is searched. (Rejected alternat
 OpenSearch**: better relevance tuning, but one more service to run and keep in sync with PostgreSQL; the
 built-in index is enough for a few thousand documents and is always consistent with the data.)
 
+## Web UI (Task 6)
+
+**React + TypeScript, built with Vite**, served by **nginx** in its own container (`ui`, port 3000).
+nginx also forwards `/api/...` to the API container, so the browser talks to one address: no CORS
+settings, and the API does not have to be exposed. (Rejected alternative: **server-rendered pages**
+(Jinja templates in the API): no build step, but the live dashboard needs JavaScript anyway, and a
+separate UI that only uses the public API proves the API is complete and keeps the two independent.)
+
+| View | Who | What it shows |
+|---|---|---|
+| Login | everyone | Username and password; the role decides the view. Wrong password -> error; expired token -> back to login |
+| Dashboard | viewer | Jobs in the queue, active workers, running crawls, failed jobs; the last 10 crawls with progress bars; the selected crawl's outcomes, errors (URL, status, attempts, HTTP status, last error) and rejected pages; workers and what they are fetching; documents per site. **Updated every 3 s** (polling) |
+| | admin | Also: **start a crawl** (site, full / incremental, max pages) and the **dead-letter queue** with a **Retry** button per failed job |
+| Search | viewer | Keyword search with highlighted snippets and a **site filter**; query, site and page are in the URL |
+| Documents | viewer | Browse documents: site, active / removed, "changed at least once", title |
+| Document page | viewer | **Cleaned content** (headings, paragraphs, lists, tables), **source URL**, recipe fields, **version history** (open any version; added / removed blocks), fetch details and raw HTML, links from and to the page |
+
+Hiding the admin parts from viewers is only for convenience: the API checks the role on every request.
+Search snippets are inserted as HTML only because the API escapes the page text and adds nothing but
+`<mark>` tags; document content is shown as React text, never as HTML.
+
+```bash
+cd ui && npm install && npm run dev      # development: http://localhost:5173, /api goes to localhost:8000
+npm test && npm run build                # what CI runs: unit tests, TypeScript check, production build
+```
+
+**Browser check** of every view, as a viewer and as an admin (headless Chromium from the worker image,
+against the running system); it saves the screenshots in [`docs/`](docs/) (`ui-*.png`):
+
+```bash
+docker run --rm --network recipeai_default -v "$PWD/docs":/out -v "$PWD/scripts":/scripts:ro \
+    recipeai-worker python /scripts/ui_smoke.py
+```
+
+![Dashboard (admin)](docs/ui-dashboard-admin.png)
+
 ## Scaling benchmark
 
 The same 715 pages of the local `sim` site (55 listing pages + 660 recipes, 200 ms server latency,
@@ -322,8 +362,9 @@ The unit tests read saved files in [`tests/fixtures/`](tests/fixtures/) and neve
 | `test_storage.py` | PostgreSQL storage: raw HTML, fetches, versions, removed and returning pages, tables, links, raw HTML stored once, recording twice is idempotent, rejected documents, unlinked deleted pages found | real PostgreSQL, fake site |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on every push:
-**lint** (ruff) and **test** (pytest, with a PostgreSQL service) in parallel, then **build**
-(`docker compose build`, all images) when both pass.
+**lint** (ruff), **test** (pytest, with a PostgreSQL service) and **ui** (unit tests, TypeScript check,
+production build) in parallel, then **build**
+(`docker compose build`, all images) when all three pass.
 
 ## Project layout
 
@@ -355,11 +396,13 @@ scraper/control.py        start a crawl, retry a dead letter, queue length, acti
 scraper/admin.py          admin command line
 scraper/autoscaler.py     bonus: scale workers on queue length
 testserver/               local test site: benchmark pages and failures on demand
-scripts/                  kill-worker demo, scaling benchmark, sample export
+scripts/                  kill-worker demo, scaling benchmark, sample export, UI browser check
 sample-data/              exported documents (deliverable)
 scraper/auth.py           API accounts: scrypt password hashes, JWT tokens, roles
 scraper/search.py         full-text search (PostgreSQL tsvector + GIN index), safe snippets
 scraper/api/              FastAPI app: main.py, deps.py (login + roles), schemas.py, routes/ (one file per area)
+ui/                       web UI (React + TypeScript + Vite): src/pages (Login, Dashboard, Search, Documents,
+                          DocumentPage), src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats
 tests/                    unit tests and saved HTML / robots.txt fixtures
 .github/workflows/ci.yml  CI pipeline
