@@ -22,4 +22,6 @@ markers = ["integration: needs PostgreSQL (TEST_DATABASE_URL); skipped otherwise
 filterwarnings = [
     # harmless warning inside BeautifulSoup's lxml builder
     "ignore:The 'strip_cdata' option:DeprecationWarning",
+    # harmless warning inside Starlette's TestClient
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",
 ]
