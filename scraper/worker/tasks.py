@@ -65,7 +65,9 @@ def crawl_page(self, job_data: dict) -> str:
 
     ctx.heartbeat.current_url = job.url
     try:
-        out = ctx.crawler(site, crawl).process(job)
+        crawler = ctx.crawler(site, crawl)
+        out = crawler.process(job)
+        crawler.state.record(out, job.crawl_id)   # raw page, new version, tables, links: one transaction
     except FetchError as exc:
         return _handle_fetch_error(self, ctx, site, job, exc)
     except Exception as exc:   # a bug or a database problem: do not leave the URL "running" forever

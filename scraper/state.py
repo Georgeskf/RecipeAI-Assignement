@@ -1,9 +1,12 @@
 """What we know about each page from earlier crawls: validators, content hash, version.
 
-Needed for re-crawls (Task 2.3): send ETag / Last-Modified back, compare content hashes, and
-"skip content you already have", also when the same content appears under another URL.
+Needed for re-crawls: send ETag / Last-Modified back, compare content hashes, and "skip content
+you already have", also when the same content appears under another URL.
 
-Kept in Redis for now; Task 4 moves documents and versions to PostgreSQL behind the same methods.
+Two implementations with the same methods (get, owner_of_content, record):
+  * PageStateStore here: Redis, used by the single-process debug command (scraper.crawl);
+  * scraper.storage.PostgresStore: used by the workers; it also stores documents, versions,
+    raw HTML, tables and links.
 """
 
 from __future__ import annotations
@@ -47,3 +50,19 @@ class PageStateStore:
 
     def count(self) -> int:
         return int(self.redis.hlen(self.pages_key))
+
+    def record(self, out, crawl_id: str | None = None) -> None:
+        """Save what a processed page changed (out is a crawler.PageOutcome)."""
+        from .change import ChangeKind
+
+        previous, fetch = out.previous, out.fetch
+        if out.change is ChangeKind.REMOVED and previous:
+            previous.removed = True                       # marked removed, history kept
+            self.save(previous)
+        elif out.skipped:
+            return
+        elif out.change in (ChangeKind.NEW, ChangeKind.CHANGED):
+            self.save(PageState(out.job.url, out.content_hash, fetch.etag, fetch.last_modified, out.version))
+        elif out.change is ChangeKind.UNCHANGED and previous:   # refresh validators only
+            previous.etag, previous.last_modified = fetch.etag, fetch.last_modified
+            self.save(previous)

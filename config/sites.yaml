@@ -14,6 +14,7 @@
 #   keep_fragment           keep the #fragment in URLs (single-page apps that route with it)
 #   drop_params             query parameters removed during normalization (they do not change content)
 #   rate_limit_rps / burst  requests per second for the host, shared by ALL workers
+#   fields                  site-specific fields extracted with selectors (see scraper/extract.py)
 
 defaults:
   renderer: http
@@ -55,6 +56,12 @@ sites:
       - .mw-references-wrap
       - sup.reference
       - .mw-empty-elt
+    fields:
+      servings: {kv_table: table.infobox, key: Servings}
+      time: {kv_table: table.infobox, key: Time}
+      ingredients: {section: '^Ingredients'}
+      steps: {section: '^(Procedure|Directions|Method|Instructions|Preparation)'}
+      categories: {selector: '#mw-normal-catlinks ul li', many: true}
     rate_limit_rps: 1.0
     max_depth: 3
     max_pages: 400
@@ -80,11 +87,24 @@ sites:
     document_patterns:
       - '#search&action=search'
     wait_for_selector: 'tr.recipe a.title'
+    title_template: 'RecipeRadar: recipes with {include}, page {page}'   # the app's own title never changes
     content_selector: '#search table[data-row-attributes] > tbody'
     remove_selectors:
       - .star
       - .report-problem
       - button
+    fields:
+      results: {selector: '.pagination-info', pattern: 'of (\d+) rows', type: int}
+      recipes:                       # one result page holds 10 recipes
+        selector: tr.recipe
+        many: true
+        fields:
+          title: {selector: a.title}
+          source_url: {selector: a.title, attr: href}
+          author: {selector: .author}
+          ingredients: {selector: '.ingredients .ingredient', many: true}
+          quantities: {selector: '.ingredients .quantity', many: true}
+          calories: {selector: td.nutrition, pattern: 'Energy\s*(\d+)\s*cal', type: int}
     rate_limit_rps: 0.5
     max_depth: 0
     max_pages: 150
@@ -116,6 +136,13 @@ sites:
       - .action-btns
       - .like-badge-count
       - .publication-info .btn
+    fields:
+      ready_in: {selector: .recipe-info, pattern: 'Ready In\s*:\s*(.+?)\s*(?:Serves|$)'}
+      servings: {selector: .recipe-info, pattern: 'Serves\s*:\s*(\d+)', type: int}
+      ingredients: {selector: .ingredients-item, many: true}
+      steps: {selector: '.direction-image p', many: true}
+      calories: {selector: .nutrition-label-table, pattern: 'Calories\s*(\d+)', type: int}
+      diet: {selector: '.diet-info-icons img', attr: alt, many: true}
     rate_limit_rps: 1.0
     max_depth: 1
     max_pages: 700
@@ -148,5 +175,18 @@ sites:
     burst: 5
     timeout_s: 10               # "slow" (8 s) succeeds, "timeout-then-ok" (hangs 30 s) times out
     max_retries: 3              # 1 try + 3 retries = 4 attempts, then the dead-letter queue
+    max_depth: 1
+    max_pages: 50
+
+  editable:
+    name: Local editable pages (versioning demo)
+    kind: test
+    description: HTML files from testserver/editable/; edit or delete one between crawls.
+    seeds: ['http://testserver:8080/editable/']
+    allowed_domains: [testserver]
+    follow_patterns: ['^http://testserver:8080/editable/[a-z0-9-]+\.html$']
+    document_patterns: ['^http://testserver:8080/editable/[a-z0-9-]+\.html$']
+    rate_limit_rps: 20
+    burst: 5
     max_depth: 1
     max_pages: 50

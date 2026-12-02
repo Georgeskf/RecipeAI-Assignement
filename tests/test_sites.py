@@ -91,3 +91,11 @@ def test_invalid_config_is_rejected(tmp_path):
                    "    follow_patterns: ['(unclosed']\n")
     with pytest.raises(SiteConfigError, match="invalid regex"):
         load_sites(bad)
+
+
+def test_title_template_for_single_page_apps(sites):
+    rr = sites["reciperadar"]
+    url = "https://www.reciperadar.com/#search&action=search&include=chickpea&page=2"
+    assert rr.title_for(url, "RecipeRadar - search recipes") == "RecipeRadar: recipes with chickpea, page 2"
+    assert rr.title_for("https://www.reciperadar.com/", "Fallback") == "Fallback"     # parameters missing
+    assert sites["eatfresh"].title_for("https://eatfresh.org/x/", "Cilantro Pesto") == "Cilantro Pesto"
