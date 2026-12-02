@@ -16,6 +16,7 @@ Only the current version of each page is searched; old versions stay reachable t
 from __future__ import annotations
 
 import html
+import re
 from typing import Any
 
 from sqlalchemy import text
@@ -59,8 +60,10 @@ COUNT_SQL = f"{_QUERY} SELECT count(*) {_FILTER}"
 
 
 def safe_highlight(fragment: str) -> str:
-    """Escape the text (a page may contain '<script>'), then turn our markers into <mark> tags."""
-    return html.escape(fragment or "").replace(_START, "<mark>").replace(_STOP, "</mark>")
+    """Escape the text (a page may contain '<script>'), then turn our markers into <mark> tags.
+    Line breaks between blocks become " · " so a snippet reads as one line."""
+    one_line = re.sub(r"\s*\n\s*", " · ", (fragment or "").strip())
+    return html.escape(one_line).replace(_START, "<mark>").replace(_STOP, "</mark>")
 
 
 def search(engine: Engine | None, q: str, site: str | None = None, limit: int = 20, offset: int = 0,

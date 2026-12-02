@@ -284,6 +284,7 @@ def test_search_snippets_are_html_safe(api):
     # page text is escaped; only our own <mark> tags are HTML
     assert safe_highlight("a < b & \u27e6lemon\u27e7 <img onerror=x>") == \
         "a &lt; b &amp; <mark>lemon</mark> &lt;img onerror=x&gt;"
+    assert safe_highlight("Serves: 4\n  Ready in 5 min\n") == "Serves: 4 · Ready in 5 min"
 
 
 def test_search_uses_the_full_text_index(api, db_engine):
