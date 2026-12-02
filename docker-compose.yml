@@ -1,4 +1,4 @@
-# Start everything:     docker compose up --build
+# Start everything:     docker compose up --build        (then open http://localhost:3000)
 # Scale the workers:    docker compose up -d --scale worker=4
 #
 # Every setting comes from environment variables. Values can be put in a .env file
@@ -91,6 +91,15 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    restart: unless-stopped
+
+  ui:                         # web UI: http://localhost:3000 (nginx; /api/... goes to the api container)
+    build: { context: ., dockerfile: docker/Dockerfile, target: ui }
+    image: recipeai-ui
+    pull_policy: build
+    ports: ["${UI_PORT:-3000}:80"]
+    depends_on:
+      api: { condition: service_healthy }
     restart: unless-stopped
 
   worker:

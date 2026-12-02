@@ -1,7 +1,9 @@
-# One Dockerfile, two images (build targets):
+# One Dockerfile, several images (build targets):
 #   app    - API, migrations, scheduler, test server: small Python image, no browser
 #   worker - the crawl worker: Microsoft's Playwright image (Ubuntu 24.04 + Python 3.12), which ships
 #            headless Chromium and its system libraries for the Playwright version in requirements.txt
+#   autoscaler - bonus: Docker CLI + Python
+#   ui     - the web UI: built with Node, served by nginx (which also forwards /api to the API)
 # Each component still runs in its own container; docker-compose.yml picks the target per service.
 
 # ------------------------------------------------------------------ app
@@ -60,3 +62,15 @@ RUN apk add --no-cache python3
 WORKDIR /app
 COPY scraper/__init__.py scraper/autoscaler.py ./scraper/
 CMD ["python3", "-m", "scraper.autoscaler"]
+
+# ------------------------------------------------------------------ web UI (Task 6)
+FROM node:22-alpine AS ui-build
+WORKDIR /ui
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui/ ./
+RUN npm run build
+
+FROM nginx:1.27-alpine AS ui
+COPY ui/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=ui-build /ui/dist /usr/share/nginx/html
