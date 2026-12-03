@@ -65,7 +65,7 @@ Then open **http://localhost:3000** and log in as `admin` / `admin` or `viewer` 
 |---|---|
 | http://localhost:3000 | **Web UI**: dashboard, search, documents |
 | http://localhost:8000/health | Health check: database, Redis and queue reachable |
-| http://localhost:8000/docs | API with OpenAPI / Swagger documentation; **Authorize** with `admin`/`admin` or `viewer`/`viewer` (change them in `.env`) |
+| http://localhost:3000/api/docs (or :8000/docs) | API with OpenAPI / Swagger documentation (also the **API docs** link in the UI); **Authorize** with `admin`/`admin` or `viewer`/`viewer` (change them in `.env`) |
 | http://localhost:15672 | RabbitMQ management UI (user/password from `.env`, default `scraper`/`scraper`) |
 | http://localhost:8080 | Local test server (benchmark site and failure pages) |
 | `localhost:5433` | PostgreSQL for psql or DBeaver |
@@ -170,7 +170,8 @@ docker compose cp api:/tmp/sample-data ./sample-data
 
 ## API (Task 5)
 
-**FastAPI**, documented with OpenAPI: interactive docs at http://localhost:8000/docs, the schema at
+**FastAPI**, documented with OpenAPI: interactive docs at http://localhost:3000/api/docs (the UI's
+**API docs** link) or directly at http://localhost:8000/docs, the schema at
 `/openapi.json` (rejected alternative: **Flask**: no built-in request validation or OpenAPI document; both
 come for free from FastAPI's type hints and Pydantic models, which the project already uses for the schema).
 
@@ -183,6 +184,11 @@ Passwords are stored as **scrypt** hashes with a random salt. The `migrate` cont
 `docker compose exec api python -m scraper.admin user add --username alice --role viewer`.
 
 No token -> **401**; a viewer calling an admin endpoint -> **403**. Admins can call every viewer endpoint.
+
+The same API answers on two addresses: directly on port 8000 (`/documents`) and through the web UI's
+nginx under `/api` (`http://localhost:3000/api/documents`). A small middleware gives `/api/...` requests
+the ASGI root path `/api`, so the docs page, its **Authorize** login and its "Try it out" requests work on
+both. The docs only describe the API; every request still needs a token and the right role.
 
 | Endpoint | Role | Purpose |
 |---|---|---|
