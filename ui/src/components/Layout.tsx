@@ -11,6 +11,8 @@ export default function Layout() {
           <NavLink to="/" end>Dashboard</NavLink>
           <NavLink to="/search">Search</NavLink>
           <NavLink to="/documents">Documents</NavLink>
+          {/* OpenAPI / Swagger page of the API (log in there with the Authorize button) */}
+          <a href="/api/docs" target="_blank" rel="noopener noreferrer">API docs ↗</a>
         </nav>
         <span className="user">
           {session?.username} <span className={`badge role-${session?.role}`}>{session?.role}</span>
