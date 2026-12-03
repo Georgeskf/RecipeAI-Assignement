@@ -20,8 +20,9 @@ from ..auth import UserStore, decode_token, role_allows
 from ..db.session import get_engine
 from ..settings import get_settings
 
-# tokenUrl lets the "Authorize" button of the /docs page log in with a username and password
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
+# tokenUrl lets the "Authorize" button of the /docs page log in with a username and password.
+# Relative on purpose: it works on :8000/docs (-> /auth/login) and on the UI's /api/docs (-> /api/auth/login).
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login", auto_error=False)
 
 
 def get_db() -> Engine:

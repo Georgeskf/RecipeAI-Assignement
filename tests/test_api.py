@@ -327,6 +327,18 @@ def test_sites_and_stats(api, monkeypatch):
     assert stats["workers"][0]["jobs_done"] == 3
 
 
+def test_api_is_also_served_under_api_prefix(api):
+    """The web UI's nginx forwards /api/...: same endpoints, and the docs point to /api."""
+    assert api.get("/api/documents", headers=api.viewer).json() == api.get("/documents", headers=api.viewer).json()
+    assert api.get("/api/dlq", headers=api.viewer).status_code == 403
+    assert "'/api/openapi.json'" in api.get("/api/docs").text
+    assert "'/openapi.json'" in api.get("/docs").text
+    assert api.get("/api/openapi.json").json()["servers"][0]["url"] == "/api"
+    assert api.get("/apis").status_code == 404           # only the exact /api prefix
+    flows = api.get("/openapi.json").json()["components"]["securitySchemes"]["OAuth2PasswordBearer"]["flows"]
+    assert flows["password"]["tokenUrl"] == "auth/login"  # relative: works under both addresses
+
+
 def test_openapi_documents_roles(api):
     spec = api.get("/openapi.json").json()
     assert {"/crawls", "/crawls/{crawl_id}", "/pages/{page_id}/raw", "/documents", "/documents/{document_id}",
