@@ -5,7 +5,7 @@ the store's record() (PostgreSQL in the workers, Redis in the single-process deb
 saves the raw page, the new version, tables and links in one go.
 
     robots.txt allows it?  -> no: skip
-    wait for the shared per-domain rate limit
+    wait for the shared per-domain rate limit (workers: if the wait is long, give the job back instead)
     fetch (plain HTTP or headless browser, per site), conditional on a re-crawl
     304 / 404 / 410        -> not modified / removed
     extract links          -> queue the ones in scope (seen-set, depth and page budget in Redis)
@@ -38,6 +38,14 @@ from .urls import host_of
 log = logging.getLogger(__name__)
 
 
+class RateLimited(Exception):
+    """The site has no free request slot soon: the job should be put back in the queue for `retry_in_s`."""
+
+    def __init__(self, host: str, retry_in_s: float):
+        super().__init__(f"rate limit of {host}: next slot in {retry_in_s:.1f}s")
+        self.host, self.retry_in_s = host, retry_in_s
+
+
 @dataclass
 class PageOutcome:
     job: CrawlJob
@@ -63,8 +71,12 @@ class PageOutcome:
 
 class Crawler:
     def __init__(self, site: SiteConfig, frontier: Frontier, robots: RobotsCache, limiter: RateLimiter,
-                 state: PageStateStore, http: HttpFetcher, browser: BrowserFetcher | None = None):
+                 state: PageStateStore, http: HttpFetcher, browser: BrowserFetcher | None = None,
+                 defer_after_s: float | None = None):
+        """defer_after_s: if the rate limit would make us wait longer than this, raise RateLimited instead
+        of sleeping (workers use it so a slow site does not hold them). None: always wait."""
         self.site = site
+        self.defer_after_s = defer_after_s
         self.frontier = frontier
         self.robots = robots
         self.limiter = limiter
@@ -84,8 +96,7 @@ class Crawler:
             log.info("blocked by robots.txt: %s", url)
             return out
 
-        out.waited_s = self.limiter.wait(host_of(url), self.site.rate_limit_rps, self.site.burst,
-                                         self.robots.crawl_delay(url))
+        out.waited_s = self._wait_for_slot(url)
         previous = self.state.get(url)
         out.previous = previous
         result = self._fetch(url, previous, job.mode)        # FetchError goes up to the caller
@@ -113,6 +124,18 @@ class Crawler:
         if self.site.is_document(url):
             self._handle_document(out, result, previous)
         return out
+
+    def _wait_for_slot(self, url: str) -> float:
+        host, crawl_delay = host_of(url), self.robots.crawl_delay(url)
+        if self.defer_after_s is None:
+            return self.limiter.wait(host, self.site.rate_limit_rps, self.site.burst, crawl_delay)
+        booked, wait = self.limiter.try_reserve(host, self.site.rate_limit_rps, self.site.burst, crawl_delay,
+                                                max_wait_s=self.defer_after_s)
+        if not booked:
+            raise RateLimited(host, wait)
+        if wait > 0:
+            time.sleep(wait)
+        return wait
 
     def _fetch(self, url: str, previous: PageState | None, mode: str) -> FetchResult:
         if self.site.renderer == "browser":

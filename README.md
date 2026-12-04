@@ -283,11 +283,13 @@ is politeness towards the site, not CPU or the number of workers. That is the in
 (the assignment's "8 workers, 1 request/second" rule). More workers still pay off when a crawl covers
 several sites, because each site has its own limit.
 
-**Known limitation: one shared queue.** All sites share the `crawl` queue, and a worker holds a job while it
-waits for that site's rate limit. When a slow site (RecipeRadar, 1 page / 2 s) has many jobs at the front of
-the queue, workers spend that time waiting for it while jobs of faster sites wait behind them. Crawling the
-three real sites at once took 4-9 minutes instead of about 3. One queue per site (and workers subscribed to
-all of them) would remove this head-of-line blocking.
+**One shared queue, no blocking between sites.** All sites share the `crawl` queue. A worker does not sleep
+while a site's rate limit is busy: if the next free slot for that site is more than `RATE_DEFER_AFTER_S`
+(default 1 s) away, the job is put back in the queue with that delay (plus a little random jitter) and the
+worker takes the next job, which may belong to another site. The deferred job books no slot and is not
+counted as an attempt, so it never moves toward the dead-letter queue. Measured: during an incremental
+Wikibooks crawl (1 request/s) an `editable` crawl finished in 1 s instead of waiting about 3.5 minutes,
+while Wikibooks kept its full 1 request/s (104 pages in 103 s).
 
 **Bonus, autoscaling:** `docker compose --profile autoscale up -d` starts a container that reads the
 `crawl` queue (ready + unacknowledged jobs) from the RabbitMQ management API every 10 s and runs

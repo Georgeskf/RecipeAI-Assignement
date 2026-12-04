@@ -135,6 +135,11 @@ class CrawlStore:
     def retrying(self, job: CrawlJob, error: str, http_status: int | None) -> None:
         self._set(job, status="retrying", last_error=error[:2000], http_status=http_status)
 
+    def deferred(self, job: CrawlJob) -> None:
+        """The site's rate limit had no free slot soon: the job goes back to the queue (delayed).
+        Not a failed try, so the attempt counted by start() is given back."""
+        self._set(job, status="pending", attempts=CrawlUrl.attempts - 1, worker=None, queued_at=_now())
+
     def done(self, job: CrawlJob, outcome: str, http_status: int | None) -> None:
         self._set(job, status="done", outcome=outcome, http_status=http_status, finished_at=_now())
 
