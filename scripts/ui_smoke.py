@@ -3,10 +3,10 @@
 Needs the running system (`docker compose up -d`) with crawled data. Runs in the worker image, which has
 Chromium, on the Compose network:
 
-    docker run --rm --network recipeai_default -v "$PWD/docs":/out -v "$PWD/scripts":/scripts:ro \
+    docker run --rm --network recipeai_default -v "$PWD/docs/images":/out -v "$PWD/scripts":/scripts:ro \
         recipeai-worker python /scripts/ui_smoke.py
 
-Saves a screenshot of each view in docs/ (ui-*.png). Passwords: ADMIN_PASSWORD / VIEWER_PASSWORD
+Saves a screenshot of each view in docs/images/ (ui-*.png). Passwords: ADMIN_PASSWORD / VIEWER_PASSWORD
 (default admin / viewer). Note: it starts an incremental crawl of the local `editable` site.
 """
 

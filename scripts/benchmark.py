@@ -2,8 +2,10 @@
 """Scaling benchmark (Task 3.3): crawl the same 715 pages with 1, 2 and 4 workers.
 
     docker compose up -d
-    python3 scripts/benchmark.py                 # workers 1 2 4 -> docs/benchmark.csv + docs/benchmark.svg
+    python3 scripts/benchmark.py                   # 1, 2 and 4 workers
     python3 scripts/benchmark.py --workers 1 2 4 6
+
+Writes docs/benchmark.csv and the chart docs/images/benchmark.svg.
 
 Uses only the Python standard library (runs with the system python3), docker compose and the
 admin command inside the api container. The site is the local test server (`sim`): 55 listing pages
@@ -83,7 +85,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--site", default="sim")
-    parser.add_argument("--out", default="docs/benchmark")
+    parser.add_argument("--out", default="docs/benchmark", help="CSV path without .csv")
+    parser.add_argument("--chart", default="docs/images/benchmark.svg")
     args = parser.parse_args()
 
     rows = []
@@ -106,8 +109,10 @@ def main() -> None:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    svg_chart(rows, Path(f"{out}.svg"))
-    print(f"wrote {out}.csv and {out}.svg")
+    chart = ROOT / args.chart
+    chart.parent.mkdir(parents=True, exist_ok=True)
+    svg_chart(rows, chart)
+    print(f"wrote {out}.csv and {chart}")
     for r in rows:
         print(f"   {r['workers']} worker(s): {r['seconds']:.1f} s, {r['pages_per_min']} pages/min, "
               f"speed-up x{r['speedup']}")

@@ -466,7 +466,7 @@ a shared limit of 10 requests/second) were crawled with 1, 2 and 4 workers (<cod
     <tr><td>2</td><td>77.2 s</td><td>556</td><td>× 2.01</td></tr>
     <tr><td>4</td><td>71.7 s</td><td>598</td><td>× 2.16</td></tr>
   </table>
-  <figure><img src="../benchmark.svg" alt="benchmark chart" style="border:none;width:70%"><figcaption>Figure 5: Crawl time and throughput with 1, 2 and 4 workers.</figcaption></figure>
+  <figure><img src="../images/benchmark.svg" alt="benchmark chart" style="border:none;width:70%"><figcaption>Figure 5: Crawl time and throughput with 1, 2 and 4 workers.</figcaption></figure>
 </div>
 <p><b>Where the speed-up stops, and why.</b> One worker spends about 215 ms per page (200 ms waiting for the server
 plus parsing and bookkeeping): about 4.6 pages/s. Two workers double that to 9.3 pages/s, a linear speed-up (× 2.01).
@@ -550,10 +550,10 @@ Settings come from environment variables (<code>.env.example</code>); no secrets
 <h3>Web UI</h3>
 <p>Four views: login (admin and viewer), dashboard (updated every 3 s), search, document page. Screenshots from the
 browser check (top part of each page).</p>
-<figure><img class="shot" src="../ui-dashboard-admin.png" alt="dashboard" style="height:330pt"><figcaption>Dashboard (admin): queue length, active workers, running crawls, failed jobs; start a crawl; crawls with live progress; the selected crawl's errors; the dead-letter queue with Retry (below, not shown).</figcaption></figure>
-<figure><img class="shot" src="../ui-search.png" alt="search" style="height:250pt"><figcaption>Search: full-text results with highlighted words and the site filter.</figcaption></figure>
-<figure><img class="shot" src="../ui-version-history.png" alt="versions" style="height:300pt"><figcaption>Document page on an older version (v1 of 3): cleaned content, source URL, version history, fetch details and raw HTML.</figcaption></figure>
-<figure><img class="shot" src="../ui-document.png" alt="document" style="height:300pt"><figcaption>Document page of an EatFresh recipe: site fields (diet, steps, calories, servings, ingredients) above the cleaned content.</figcaption></figure>
+<figure><img class="shot" src="../images/ui-dashboard-admin.png" alt="dashboard" style="height:330pt"><figcaption>Dashboard (admin): queue length, active workers, running crawls, failed jobs; start a crawl; crawls with live progress; the selected crawl's errors; the dead-letter queue with Retry (below, not shown).</figcaption></figure>
+<figure><img class="shot" src="../images/ui-search.png" alt="search" style="height:250pt"><figcaption>Search: full-text results with highlighted words and the site filter.</figcaption></figure>
+<figure><img class="shot" src="../images/ui-version-history.png" alt="versions" style="height:300pt"><figcaption>Document page on an older version (v1 of 3): cleaned content, source URL, version history, fetch details and raw HTML.</figcaption></figure>
+<figure><img class="shot" src="../images/ui-document.png" alt="document" style="height:300pt"><figcaption>Document page of an EatFresh recipe: site fields (diet, steps, calories, servings, ingredients) above the cleaned content.</figcaption></figure>
 
 <h3>Tests and CI</h3>
 <p>210 Python tests (pytest; real PostgreSQL for storage, jobs and API tests; fakeredis for Redis; saved HTML and
