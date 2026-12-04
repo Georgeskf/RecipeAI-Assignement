@@ -11,11 +11,12 @@ import { formatDate, formatSeconds } from "../format";
 import { usePoll } from "../usePoll";
 
 const REFRESH_MS = 3000;
+const CRAWLS_SHOWN = 100;   // the API returns at most 100 per request
 
 export default function Dashboard() {
   const { get, isAdmin } = useAuth();
   const stats = usePoll(() => get<Stats>("/stats"), REFRESH_MS, []);
-  const crawls = usePoll(() => get<Paged<Crawl>>("/crawls?limit=10"), REFRESH_MS, []);
+  const crawls = usePoll(() => get<Paged<Crawl>>(`/crawls?limit=${CRAWLS_SHOWN}`), REFRESH_MS, []);
   const [selected, setSelected] = useState<string>();
   const latest = crawls.data?.items[0]?.id;
   const shown = selected ?? latest;
@@ -40,10 +41,14 @@ export default function Dashboard() {
       {isAdmin && <StartCrawl onStarted={(id) => { setSelected(id); crawls.refresh(); stats.refresh(); }} />}
 
       <section className="card">
-        <h2>Crawls</h2>
+        <h2>Crawls {crawls.data && <span className="muted">({crawls.data.total})</span>}</h2>
+        {crawls.data && crawls.data.total > crawls.data.items.length && (
+          <p className="muted small">Showing the newest {crawls.data.items.length} of {crawls.data.total}.</p>
+        )}
         {crawls.error && <p className="error">{crawls.error}</p>}
         {crawls.data && crawls.data.items.length === 0 && <p className="muted">No crawls yet.</p>}
         {crawls.data && crawls.data.items.length > 0 && (
+          <div className="scroll">
           <table className="clickable">
             <thead>
               <tr><th>Crawl</th><th>Site</th><th>Mode</th><th>Status</th><th>Progress</th><th>Time</th><th>Started</th></tr>
@@ -62,6 +67,7 @@ export default function Dashboard() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
@@ -249,6 +255,7 @@ function DeadLetters({ onRetried }: { onRetried: () => void }) {
       {dlq.error && <p className="error">{dlq.error}</p>}
       {dlq.data && dlq.data.items.length === 0 && <p className="muted">No failed jobs.</p>}
       {dlq.data && dlq.data.items.length > 0 && (
+        <div className="scroll">
         <table>
           <thead><tr><th>URL</th><th>Site</th><th>Attempts</th><th>Error</th><th>Failed at</th><th /></tr></thead>
           <tbody>
@@ -264,6 +271,7 @@ function DeadLetters({ onRetried }: { onRetried: () => void }) {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );
