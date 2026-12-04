@@ -264,7 +264,7 @@ docker run --rm --network recipeai_default -v "$PWD/docs/images":/out -v "$PWD/s
 
 The same 715 pages of the local `sim` site (55 listing pages + 660 recipes, 200 ms server latency,
 shared limit of 10 requests/second) crawled with 1, 2 and 4 workers: `python3 scripts/benchmark.py`
-(writes [`docs/benchmark.csv`](docs/benchmark.csv) and the chart below).
+(writes [`docs/images/benchmark.csv`](docs/images/benchmark.csv) and the chart below).
 
 | Workers | Time | Pages/min | Speed-up |
 |---|---|---|---|

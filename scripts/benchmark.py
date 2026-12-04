@@ -5,7 +5,7 @@
     python3 scripts/benchmark.py                   # 1, 2 and 4 workers
     python3 scripts/benchmark.py --workers 1 2 4 6
 
-Writes docs/benchmark.csv and the chart docs/images/benchmark.svg.
+Writes docs/images/benchmark.csv and the chart docs/images/benchmark.svg.
 
 Uses only the Python standard library (runs with the system python3), docker compose and the
 admin command inside the api container. The site is the local test server (`sim`): 55 listing pages
@@ -85,7 +85,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--site", default="sim")
-    parser.add_argument("--out", default="docs/benchmark", help="CSV path without .csv")
+    parser.add_argument("--out", default="docs/images/benchmark", help="CSV path without .csv")
     parser.add_argument("--chart", default="docs/images/benchmark.svg")
     args = parser.parse_args()
 
