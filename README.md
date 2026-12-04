@@ -6,9 +6,8 @@ data through an authenticated API and a web UI.
 
 **Theme:** cooking recipes.
 
-**Report:** [docs/report.pdf](docs/report.pdf) (architecture, the life of a URL, worker-crash sequence, data model,
-technology choices, fault tolerance and benchmark, compliance). Source: `docs/report/report.html`; rebuild with
-`docker run --rm -v "$PWD/docs":/docs -v "$PWD/scripts":/scripts:ro recipeai-worker python /scripts/build_report.py`.
+**Report:** [docs/report.pdf](docs/report.pdf) (sites, architecture, the life of a URL, worker-crash sequence,
+data model, technology choices, fault tolerance and benchmark, compliance).
 
 | Task | Status |
 |---|---|
@@ -252,20 +251,20 @@ npm test && npm run build                # what CI runs: unit tests, TypeScript 
 ```
 
 **Browser check** of every view, as a viewer and as an admin (headless Chromium from the worker image,
-against the running system); it saves the screenshots in [`docs/`](docs/) (`ui-*.png`):
+against the running system); it saves the screenshots in [`docs/images/`](docs/images/) (`ui-*.png`):
 
 ```bash
-docker run --rm --network recipeai_default -v "$PWD/docs":/out -v "$PWD/scripts":/scripts:ro \
+docker run --rm --network recipeai_default -v "$PWD/docs/images":/out -v "$PWD/scripts":/scripts:ro \
     recipeai-worker python /scripts/ui_smoke.py
 ```
 
-![Dashboard (admin)](docs/ui-dashboard-admin.png)
+![Dashboard (admin)](docs/images/ui-dashboard-admin.png)
 
 ## Scaling benchmark
 
 The same 715 pages of the local `sim` site (55 listing pages + 660 recipes, 200 ms server latency,
 shared limit of 10 requests/second) crawled with 1, 2 and 4 workers: `python3 scripts/benchmark.py`
-(writes [`docs/benchmark.csv`](docs/benchmark.csv) and the chart below).
+(writes [`docs/images/benchmark.csv`](docs/images/benchmark.csv) and the chart below).
 
 | Workers | Time | Pages/min | Speed-up |
 |---|---|---|---|
@@ -273,7 +272,7 @@ shared limit of 10 requests/second) crawled with 1, 2 and 4 workers: `python3 sc
 | 2 | 77.2 s | 556 | x2.01 |
 | 4 | 71.7 s | 598 | x2.16 |
 
-![Scaling benchmark](docs/benchmark.svg)
+![Scaling benchmark](docs/images/benchmark.svg)
 
 **Where the speed-up stops, and why.** One worker spends about 215 ms per page (200 ms waiting for the
 server + parsing and bookkeeping), so it manages about 4.6 pages/s. Two workers double that to 9.3 pages/s:
