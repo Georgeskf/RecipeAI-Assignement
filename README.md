@@ -6,6 +6,10 @@ data through an authenticated API and a web UI.
 
 **Theme:** cooking recipes.
 
+**Report:** [docs/report.pdf](docs/report.pdf) (architecture, the life of a URL, worker-crash sequence, data model,
+technology choices, fault tolerance and benchmark, compliance). Source: `docs/report/report.html`; rebuild with
+`docker run --rm -v "$PWD/docs":/docs -v "$PWD/scripts":/scripts:ro recipeai-worker python /scripts/build_report.py`.
+
 | Task | Status |
 |---|---|
 | 1. Environment setup (language, Git, CI, containers, tests) | ✅ done |
