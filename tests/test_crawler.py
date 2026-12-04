@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from scraper.change import ChangeKind
-from scraper.crawler import Crawler, run_with_retries
+from scraper.crawler import Crawler, RateLimited, run_with_retries
 from scraper.fetcher import FetchError, HttpFetcher
 from scraper.frontier import Frontier
 from scraper.ratelimit import RateLimiter
@@ -241,3 +241,18 @@ def test_budget_goes_to_content_pages_first(site, fake, redis_client):
     crawler, frontier = make_crawler(site, fake, redis_client, max_pages=3)
     results = crawl_all(crawler, frontier)
     assert set(results) == {"/list?page=1", "/recipe/hummus", "/recipe/falafel"}
+
+
+def test_busy_rate_limit_raises_instead_of_sleeping(site, fake, redis_client):
+    """In a worker (defer_after_s set) a long rate-limit wait gives the job back instead of sleeping."""
+    crawler, frontier = make_crawler(site, fake, redis_client)
+    crawler.defer_after_s = 0.5
+    job = frontier.seed_jobs()[0]
+    now_ms = int(redis_client.time()[0]) * 1000
+    redis_client.set("ratelimit:recipes.test", now_ms + 5000)      # the next free slot is 5 s away
+    with pytest.raises(RateLimited) as limited:
+        crawler.process(job)
+    assert 4 <= limited.value.retry_in_s <= 5
+    assert "/list?page=1" not in fake.paths()                       # nothing was fetched
+    redis_client.delete("ratelimit:recipes.test")
+    assert crawler.process(job).status == 200                      # free again: processed normally

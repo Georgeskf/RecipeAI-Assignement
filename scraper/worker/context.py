@@ -112,7 +112,7 @@ class WorkerContext:
         frontier = Frontier(self.redis, crawl.id, site, crawl.max_pages)
         browser = self.browser() if site.renderer == "browser" else None
         return Crawler(site, frontier, self.robots(), self.limiter, PostgresStore(site, self.store.engine),
-                       self.http(site.timeout_s), browser)
+                       self.http(site.timeout_s), browser, defer_after_s=self.settings.rate_defer_after_s)
 
     def close(self) -> None:
         self.heartbeat.stop()

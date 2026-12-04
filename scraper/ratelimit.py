@@ -12,6 +12,9 @@ slot, whatever their number, and the clock is Redis' own, so workers' clocks do 
 
     rate 1/s, burst 1:  worker A -> wait 0 s, B -> 1 s, C -> 2 s, D -> 3 s ... (1 request per second)
     burst 3:            the first 3 go at once, then 1 per second
+
+Workers do not sleep for long waits (see try_reserve): a job whose site has no free slot soon is put
+back in the queue with a delay, so the worker can take a job of another site meanwhile.
 """
 
 from __future__ import annotations
@@ -33,12 +36,31 @@ redis.call('SET', KEYS[1], new_tat, 'PX', math.ceil(new_tat - now + interval))
 return send_at - now
 """
 
+# Same, but books the slot only if the wait is at most ARGV[3] ms. Otherwise nothing changes in Redis
+# and the wait is returned as a negative number ("not booked, the next slot is in N ms").
+_GCRA_TRY_LUA = """
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+local interval = tonumber(ARGV[1])
+local tolerance = interval * (tonumber(ARGV[2]) - 1)
+local tat = tonumber(redis.call('GET', KEYS[1]) or '0')
+local send_at = math.max(now, tat - tolerance)
+local wait = send_at - now
+if wait > tonumber(ARGV[3]) then
+  return -math.max(1, wait)
+end
+local new_tat = math.max(tat, now) + interval
+redis.call('SET', KEYS[1], new_tat, 'PX', math.ceil(new_tat - now + interval))
+return wait
+"""
+
 
 class RateLimiter:
     def __init__(self, redis_client, key_prefix: str = "ratelimit:"):
         self.redis = redis_client
         self.key_prefix = key_prefix
         self._script = redis_client.register_script(_GCRA_LUA)
+        self._try_script = redis_client.register_script(_GCRA_TRY_LUA)
 
     @staticmethod
     def interval_ms(rps: float, crawl_delay_s: float | None = None) -> int:
@@ -61,3 +83,17 @@ class RateLimiter:
         if delay > 0:
             sleep(delay)
         return delay
+
+    def try_reserve(self, host: str, rps: float, burst: int = 1, crawl_delay_s: float | None = None,
+                    max_wait_s: float = 1.0) -> tuple[bool, float]:
+        """Book a slot only if it comes within `max_wait_s`.
+
+        Returns (True, wait) when booked: sleep `wait`, then send. Returns (False, wait) when the next
+        free slot is further away: nothing was booked, so the caller can come back after about `wait`.
+        """
+        result = int(self._try_script(keys=[self.key_prefix + host],
+                                      args=[self.interval_ms(rps, crawl_delay_s), max(1, burst),
+                                            round(max_wait_s * 1000)]))
+        if result < 0:
+            return False, -result / 1000.0
+        return True, result / 1000.0

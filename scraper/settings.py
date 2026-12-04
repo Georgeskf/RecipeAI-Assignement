@@ -34,6 +34,9 @@ class Settings:
     fetch_timeout_s: float = field(default_factory=lambda: float(_env("FETCH_TIMEOUT_S", "20")))
     backoff_base_s: float = field(default_factory=lambda: float(_env("BACKOFF_BASE_S", "2")))
     backoff_cap_s: float = field(default_factory=lambda: float(_env("BACKOFF_CAP_S", "120")))
+    # A worker waits for a site's rate limit at most this long; a longer wait puts the job back in the
+    # queue (delayed) so the worker can take a job of another site meanwhile.
+    rate_defer_after_s: float = field(default_factory=lambda: float(_env("RATE_DEFER_AFTER_S", "1")))
     stale_task_seconds: int = field(default_factory=lambda: int(_env("STALE_TASK_SECONDS", "600")))
     rabbitmq_api_url: str = field(
         default_factory=lambda: _env("RABBITMQ_API_URL", "http://scraper:scraper@localhost:15672/api")

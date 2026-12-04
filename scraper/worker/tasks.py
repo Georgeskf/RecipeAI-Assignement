@@ -11,15 +11,21 @@ Fault tolerance:
   * A retryable error (429, 5xx, timeout) is retried with exponential backoff + jitter, never sooner
     than Retry-After (the countdown of a new message). After max_retries the URL goes to the
     dead-letter queue with its last error and attempt count.
+
+Rate limits without blocking: if a site's shared limit has no free slot within RATE_DEFER_AFTER_S, the
+job is put back in the queue with a delay (not counted as an attempt) and the worker takes the next
+job, which may belong to another site. So one slow site cannot keep every worker waiting.
 """
 
 from __future__ import annotations
 
 import logging
+import random
 
 from celery.signals import worker_process_init, worker_process_shutdown
 
 from ..backoff import backoff_delay
+from ..crawler import RateLimited
 from ..fetcher import FetchError
 from ..frontier import CrawlJob
 from ..logging_setup import quiet_libraries
@@ -39,6 +45,10 @@ def _start_worker_process(**_):
 @worker_process_shutdown.connect
 def _stop_worker_process(**_):
     close_context()
+
+
+DEFER_MIN_S = 1.0         # a deferred job comes back after at least 1 s...
+DEFER_JITTER_S = 1.0      # ...plus up to 1 s at random
 
 
 def publish(jobs: list[CrawlJob]) -> None:
@@ -68,6 +78,13 @@ def crawl_page(self, job_data: dict) -> str:
         crawler = ctx.crawler(site, crawl)
         out = crawler.process(job)
         crawler.state.record(out, job.crawl_id)   # raw page, new version, tables, links: one transaction
+    except RateLimited as exc:
+        # Do not hold this worker while the site's limit is busy: put the job back with a delay and take
+        # the next one (often from another site). Jitter spreads the deferred jobs of one site out.
+        ctx.store.deferred(job)
+        delay = max(DEFER_MIN_S, exc.retry_in_s) + random.uniform(0, DEFER_JITTER_S)
+        log.debug("%s -> deferred %.1fs: %s", exc, delay, job.url)
+        raise self.retry(countdown=delay, max_retries=None) from None
     except FetchError as exc:
         return _handle_fetch_error(self, ctx, site, job, exc)
     except Exception as exc:   # a bug or a database problem: do not leave the URL "running" forever

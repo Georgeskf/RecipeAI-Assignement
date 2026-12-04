@@ -129,3 +129,21 @@ def test_always_failing_url_goes_to_dead_letter_queue(env):
     assert countdowns[0] < countdowns[2]
     (letter,) = env["ctx"].store.dead_letters()
     assert letter.attempts == 4 and letter.http_status == 500 and letter.url.endswith("/hummus")
+
+
+def test_rate_limited_job_is_deferred_not_counted(env):
+    """The site has no free slot soon: the job goes back to the queue with a delay, the worker is free."""
+    ctx, seed, redis_client = env["ctx"], env["seeds"][0], env["ctx"].redis
+    now_ms = int(redis_client.time()[0]) * 1000
+    redis_client.set("ratelimit:recipes.test", now_ms + 10_000)     # next slot in 10 s
+    with pytest.raises(RetryRequested) as retry:
+        run(seed)
+    assert 9 <= retry.value.countdown <= 11 + tasks.DEFER_JITTER_S
+    assert ctx.store.attempts(seed) == 0                            # a deferral is not a failed try
+    assert ctx.store.progress(env["crawl_id"]) == {"pending": 1, "total": 1}
+    assert env["published"] == [] and ctx.store.dead_letters() == []
+
+    redis_client.delete("ratelimit:recipes.test")                   # later: the slot is free
+    assert run(seed) == "links_only"
+    assert ctx.store.attempts(seed) == 1
+    assert ctx.store.progress(env["crawl_id"])["done"] == 1

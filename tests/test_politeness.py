@@ -38,6 +38,26 @@ def test_crawl_delay_from_robots_slows_down(redis_client):
     assert round(lim.reserve("slow.org", rps=1.0, crawl_delay_s=5)) == 5
 
 
+def test_try_reserve_books_a_near_slot(redis_client):
+    lim = RateLimiter(redis_client)
+    assert lim.try_reserve("eatfresh.org", rps=1.0, max_wait_s=1.0) == (True, 0)
+    booked, wait = lim.try_reserve("eatfresh.org", rps=1.0, max_wait_s=1.0)   # next slot in 1 s: still OK
+    assert booked and round(wait) == 1
+
+
+def test_try_reserve_refuses_a_far_slot_without_booking_it(redis_client):
+    """A worker that gives its job back must not take a slot: the next worker still gets the same one."""
+    lim = RateLimiter(redis_client)
+    for _ in range(3):
+        lim.reserve("reciperadar.com", rps=0.5)                  # slots at 0, 2 and 4 s are taken
+    booked, wait = lim.try_reserve("reciperadar.com", rps=0.5, max_wait_s=1.0)
+    assert not booked and round(wait) == 6
+    booked, wait = lim.try_reserve("reciperadar.com", rps=0.5, max_wait_s=1.0)
+    assert not booked and round(wait) == 6                       # unchanged: nothing was booked
+    assert round(lim.reserve("reciperadar.com", rps=0.5)) == 6
+    assert lim.try_reserve("en.wikibooks.org", rps=1.0, max_wait_s=1.0) == (True, 0)   # other site: free
+
+
 def test_real_threads_respect_the_total_rate(redis_client):
     """8 threads send as fast as the limiter lets them for ~1 s at 10 req/s -> about 10 requests, not 80."""
     sent: list[float] = []
