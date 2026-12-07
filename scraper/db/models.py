@@ -35,6 +35,14 @@ Phase 2, Task 1:
   model_cache         one row per model call actually made (LLM answer or embedding), keyed by a hash of
                       model + prompt version + input. The same input is never sent to a model twice, and
                       the tokens and seconds of every call are kept for the cost report.
+
+Phase 2, Task 2:
+
+  chunks              pieces of one document *version* for retrieval (scraper/rag/chunking.py), one set per
+                      chunking scheme (sections | windows): position, heading path, text, token estimate,
+                      source URL and the hash of the text the embedding model sees. Because a chunk belongs
+                      to a version, search uses only the chunks of each page's current version: when a page
+                      changes, the chunks of its old version stop being retrieved.
 """
 
 from __future__ import annotations
@@ -263,4 +271,27 @@ class ModelCacheEntry(Base):
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ChunkRow(Base):
+    __tablename__ = "chunks"
+    __table_args__ = (
+        UniqueConstraint("document_id", "scheme", "position", name="uq_chunk"),
+        Index("ix_chunks_scheme_site", "scheme", "site_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), index=True)
+    site_id: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str] = mapped_column(Text)                      # the page the chunk comes from (citations)
+    version: Mapped[int] = mapped_column(Integer)
+    scheme: Mapped[str] = mapped_column(String(32))             # sections | windows
+    position: Mapped[int] = mapped_column(Integer)              # order inside the document
+    heading_path: Mapped[list] = mapped_column(JSONB)           # ["Hummus", "Ingredients"]
+    text: Mapped[str] = mapped_column(Text)
+    n_tokens: Mapped[int] = mapped_column(Integer)
+    source_url: Mapped[str | None] = mapped_column(Text)        # RecipeRadar: the recipe's own site
+    content_hash: Mapped[str] = mapped_column(String(64), index=True)   # sha256 of heading path + text
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
