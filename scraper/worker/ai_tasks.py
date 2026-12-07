@@ -1,8 +1,9 @@
 """Phase 2 model jobs, run by the ai-worker containers (queue "ai"), never inside an API request.
 
-    recipeai.ai.check   smoke test of the whole chain: queue -> ai-worker -> cache -> Ollama (one
-                        embedding and one small JSON answer). The result is left in Redis for
-                        `scraper.admin models check`.
+    recipeai.ai.check           smoke test of the whole chain: queue -> ai-worker -> cache -> Ollama (one
+                                embedding and one small JSON answer). The result is left in Redis for
+                                `scraper.admin models check`.
+    recipeai.ai.chunk_document  cut one document version into chunks, both schemes (Task 2)
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
 and jitter as the crawl jobs (scraper/backoff.py). Later tasks add the chunk-embedding and graph-extraction
@@ -21,6 +22,7 @@ from ..ai import ModelError, get_chat_model, get_embedding_model
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
+from ..rag.store import ChunkStore
 from ..settings import get_settings
 from .celery_app import app
 
@@ -65,3 +67,16 @@ def ai_check(self, check_id: str) -> dict:
     r.set(CHECK_RESULT_KEY.format(check_id), json.dumps(result), ex=CHECK_RESULT_TTL_S)
     log.info("ai check %s: %s", check_id, result)
     return result
+
+
+@app.task(name="recipeai.ai.chunk_document", acks_late=True, reject_on_worker_lost=True)
+def chunk_document(document_id: int) -> dict:
+    """Idempotent: a version already chunked is skipped, so a redelivered job changes nothing."""
+    created = ChunkStore().chunk(document_id)
+    log.info("document %s chunked: %s", document_id, created or "already done")
+    return created
+
+
+def publish_chunk_jobs(document_ids: list[int]) -> None:
+    for document_id in document_ids:
+        chunk_document.apply_async(args=[document_id])

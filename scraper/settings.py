@@ -67,6 +67,9 @@ class Settings:
     llm_price_out_per_mtok: float = field(default_factory=lambda: float(_env("LLM_PRICE_OUT_PER_MTOK", "0")))
     embed_price_per_mtok: float = field(default_factory=lambda: float(_env("EMBED_PRICE_PER_MTOK", "0")))
     ai_queue: str = field(default_factory=lambda: _env("AI_QUEUE", "ai"))
+    # Sites whose documents are chunked and indexed for questions (the test sites sim/faults are not)
+    rag_sites: str = field(
+        default_factory=lambda: _env("RAG_SITES", "wikibooks,eatfresh,reciperadar,editable"))
 
     @property
     def user_agent(self) -> str:
