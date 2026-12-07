@@ -1,0 +1,123 @@
+"""Embedding the chunks of a document version (Phase 2, Task 3), with the fake embedding model."""
+
+import pytest
+from sqlalchemy import func, select
+
+from scraper.ai import ModelError
+from scraper.ai.cache import ModelCache
+from scraper.ai.fake import FakeEmbeddings
+from scraper.db.models import EMBED_DIM, ChunkRow, Document, Page
+from scraper.db.session import session_scope
+from scraper.rag.indexing import index_document
+from scraper.rag.store import ChunkStore
+from scraper.worker import ai_tasks
+
+pytestmark = pytest.mark.integration
+
+URL = "https://en.wikibooks.org/wiki/Cookbook:Hummus"
+
+
+def blocks(method="Blend the chickpeas with the tahini until smooth."):
+    return [{"type": "heading", "level": 2, "text": "Ingredients"},
+            {"type": "list", "items": ["1 can chickpeas", "2 tbsp tahini"]},
+            {"type": "heading", "level": 2, "text": "Method"},
+            {"type": "paragraph", "text": method * 6}]
+
+
+def new_version(engine, blocks, site="wikibooks", url=URL) -> int:
+    """Store the next version of a page and make it current. Returns the document id."""
+    with session_scope(engine) as s:
+        page = s.scalar(select(Page).where(Page.url == url))
+        if page is None:
+            page = Page(site_id=site, url_hash=url[-40:], url=url, status="active", current_version=0)
+            s.add(page)
+            s.flush()
+        version = page.current_version + 1
+        doc = Document(page_id=page.id, site_id=site, url=url, version=version, title="Cookbook:Hummus",
+                       blocks=blocks, fields={}, text="", content_hash=f"hash{version}", crawled_at=func.now())
+        s.add(doc)
+        s.flush()
+        page.current_version, page.current_document_id = version, doc.id
+        return doc.id
+
+
+def vectors(engine, document_id):
+    with session_scope(engine) as s:
+        return s.execute(select(ChunkRow.scheme, ChunkRow.embedding, ChunkRow.embed_model)
+                         .where(ChunkRow.document_id == document_id)).all()
+
+
+@pytest.fixture
+def embedder():
+    return FakeEmbeddings(dim=EMBED_DIM)
+
+
+def run(engine, document_id, embedder, cache=None):
+    return index_document(document_id, store=ChunkStore(engine), cache=cache or ModelCache(engine),
+                          embedder=embedder, batch=2)
+
+
+def test_every_chunk_of_both_schemes_gets_a_vector(db_engine, embedder):
+    doc = new_version(db_engine, blocks())
+    result = run(db_engine, doc, embedder)
+    rows = vectors(db_engine, doc)
+    assert {scheme for scheme, _, _ in rows} == {"sections", "windows"}
+    assert result.embedded == len(rows) and all(len(v) == EMBED_DIM for _, v, _ in rows)
+    assert {model for _, _, model in rows} == {"fake-embed"}
+    assert all(len(call) <= 2 for call in embedder.calls)                    # batches
+
+
+def test_running_twice_changes_nothing(db_engine, embedder):
+    doc = new_version(db_engine, blocks())
+    run(db_engine, doc, embedder)
+    calls = len(embedder.calls)
+    again = run(db_engine, doc, embedder)
+    assert (again.chunked, again.embedded) == ({}, 0) and len(embedder.calls) == calls
+
+
+def test_a_new_version_only_sends_the_changed_text_to_the_model(db_engine, embedder):
+    first = new_version(db_engine, blocks())
+    run(db_engine, first, embedder)
+    second = new_version(db_engine, blocks(method="Blend everything with ice water for a lighter dip."))
+    result = run(db_engine, second, embedder)
+    assert result.embedded == len(vectors(db_engine, second))
+    assert result.from_cache > 0                      # the ingredients part did not change
+    assert 0 < result.sent_to_model < result.embedded
+    assert result.sent_to_model + result.from_cache == result.embedded
+
+
+def test_only_documents_missing_chunks_or_vectors_are_listed(db_engine, embedder):
+    done = new_version(db_engine, blocks())
+    run(db_engine, done, embedder)
+    other = new_version(db_engine, blocks(), url="https://en.wikibooks.org/wiki/Cookbook:Falafel")
+    ChunkStore(db_engine).chunk(other)                # chunked but not embedded
+    third = new_version(db_engine, blocks(), url="https://en.wikibooks.org/wiki/Cookbook:Tabbouleh")
+    store = ChunkStore(db_engine)
+    assert store.to_index("fake-embed", ["wikibooks"]) == [other, third]
+    assert store.to_index("another-model", ["wikibooks"]) == [done, other, third]   # model change: redo all
+
+
+def test_a_model_with_the_wrong_vector_size_is_refused(db_engine):
+    doc = new_version(db_engine, blocks())
+    with pytest.raises(ModelError) as error:
+        run(db_engine, doc, FakeEmbeddings(dim=8))
+    assert not error.value.retryable
+    assert all(v is None for _, v, _ in vectors(db_engine, doc))
+
+
+def test_the_stats_count_embedded_chunks(db_engine, embedder):
+    doc = new_version(db_engine, blocks())
+    run(db_engine, doc, embedder)
+    stats = ChunkStore(db_engine).stats()
+    assert all(r.embedded == r.chunks > 0 for r in stats)
+
+
+def test_the_job_indexes_and_is_idempotent(db_engine, embedder, monkeypatch):
+    doc = new_version(db_engine, blocks())
+    monkeypatch.setattr(ai_tasks, "ChunkStore", lambda: ChunkStore(db_engine))
+    monkeypatch.setattr(ai_tasks, "ModelCache", lambda: ModelCache(db_engine))
+    monkeypatch.setattr(ai_tasks, "get_embedding_model", lambda settings: embedder)
+    first = ai_tasks.index_document.run(doc)
+    assert first["embedded"] == len(vectors(db_engine, doc)) and set(first["chunked"]) == {"sections", "windows"}
+    assert ai_tasks.index_document.run(doc)["embedded"] == 0              # redelivered: nothing new
+    assert ai_tasks.index_document.run(999_999)["embedded"] == 0          # unknown document

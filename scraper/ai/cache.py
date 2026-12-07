@@ -42,6 +42,8 @@ class UsageRow:
 class ModelCache:
     def __init__(self, engine: Engine | None = None):
         self.engine = engine or get_engine()
+        self.embed_hits = 0          # texts answered from the cache by this instance
+        self.embed_misses = 0        # texts sent to the model
 
     # ------------------------------------------------------------------ LLM answers
 
@@ -70,6 +72,8 @@ class ModelCache:
             found = dict(s.execute(select(ModelCacheEntry.key, ModelCacheEntry.vector)
                                    .where(ModelCacheEntry.key.in_(set(keys)))).all())
         missing = list(dict.fromkeys(k for k in keys if k not in found))      # once each, in order
+        self.embed_hits += len(keys) - len(missing)
+        self.embed_misses += len(missing)
         if missing:
             text_of = dict(zip(keys, texts, strict=True))
             result = model.embed([text_of[k] for k in missing], kind=kind)

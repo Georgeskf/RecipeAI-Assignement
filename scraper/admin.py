@@ -9,7 +9,8 @@
     python -m scraper.admin models check   Phase 2: Ollama, models and a job on an ai-worker all work
     python -m scraper.admin models usage   Phase 2: model calls, tokens, time and cost so far
     python -m scraper.admin rag chunk [--site S]   Phase 2: queue chunking of every current document
-    python -m scraper.admin rag stats              Phase 2: chunks per site and scheme
+    python -m scraper.admin rag index [--site S]   Phase 2: queue chunking + embedding of what is missing
+    python -m scraper.admin rag stats              Phase 2: chunks and vectors per site and scheme
 """
 
 from __future__ import annotations
@@ -112,13 +113,27 @@ def rag_chunk(site: str | None) -> None:
     print(f"queued {len(ids)} documents for chunking (queue 'ai'); follow with: rag stats")
 
 
+def rag_index(site: str | None) -> None:
+    from .ai import get_embedding_model
+    from .rag.store import ChunkStore
+    from .settings import get_settings
+    from .worker.ai_tasks import publish_index_jobs
+
+    model = get_embedding_model(get_settings()).name
+    ids = ChunkStore().to_index(model, [site] if site else None)
+    publish_index_jobs(ids)
+    print(f"queued {len(ids)} documents for chunking and embedding with {model} (queue 'ai'); "
+          f"follow with: rag stats")
+
+
 def rag_stats() -> None:
     from .rag.store import ChunkStore
 
-    print(f"{'site':<12} {'scheme':<9} {'documents':>9} {'chunks':>7} {'avg tokens':>10} {'max tokens':>10}")
+    print(f"{'site':<12} {'scheme':<9} {'documents':>9} {'chunks':>7} {'embedded':>8} {'avg tokens':>10} "
+          f"{'max tokens':>10}")
     for r in ChunkStore().stats():
-        print(f"{r.site_id:<12} {r.scheme:<9} {r.documents:>9} {r.chunks:>7} {r.avg_tokens:>10} "
-              f"{r.max_tokens:>10}")
+        print(f"{r.site_id:<12} {r.scheme:<9} {r.documents:>9} {r.chunks:>7} {r.embedded:>8} "
+              f"{r.avg_tokens:>10} {r.max_tokens:>10}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -145,11 +160,13 @@ def main(argv: list[str] | None = None) -> int:
     models.add_parser("usage")
     rag = sub.add_parser("rag", help="Phase 2 retrieval").add_subparsers(dest="action", required=True)
     rag.add_parser("chunk").add_argument("--site")
+    rag.add_parser("index").add_argument("--site")
     rag.add_parser("stats")
     args = parser.parse_args(argv)
 
     if args.cmd == "rag":
-        rag_chunk(args.site) if args.action == "chunk" else rag_stats()
+        {"chunk": lambda: rag_chunk(args.site), "index": lambda: rag_index(args.site),
+         "stats": rag_stats}[args.action]()
         return 0
 
     if args.cmd == "models":
