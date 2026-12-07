@@ -1,4 +1,4 @@
-"""Cleaned documents (viewer): list with filters and pages, one document, its version history."""
+"""Cleaned documents (viewer): list with filters and pages, one document, its version history, its chunks."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 
-from ...db.models import Document, DocumentTable, Link, Page
+from ...db.models import ChunkRow, Document, DocumentTable, Link, Page
 from ...db.session import session_scope
 from .. import schemas
 from ..deps import DB, viewer
@@ -118,3 +118,20 @@ def get_versions(document_id: int, engine: DB) -> schemas.VersionHistory:
         return schemas.VersionHistory(page_id=page.id, site=page.site_id, url=page.url, status=page.status,
                                       removed_at=page.removed_at, current_version=page.current_version,
                                       versions=versions)
+
+
+@router.get("/{document_id}/chunks", response_model=schemas.ChunkList)
+def get_chunks(document_id: int, engine: DB,
+               scheme: Literal["sections", "windows"] = "sections") -> schemas.ChunkList:
+    """How this version is cut for retrieval (Phase 2): each chunk with its heading path. Scheme
+    `sections` follows the headings; `windows` slides over whole sentences with some overlap."""
+    with session_scope(engine) as s:
+        d = s.get(Document, document_id)
+        if d is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"no document {document_id}")
+        rows = s.scalars(select(ChunkRow).where(ChunkRow.document_id == d.id, ChunkRow.scheme == scheme)
+                         .order_by(ChunkRow.position)).all()
+        return schemas.ChunkList(
+            document_id=d.id, version=d.version, url=d.url, scheme=scheme,
+            chunks=[schemas.ChunkOut(position=r.position, heading_path=r.heading_path, text=r.text,
+                                     n_tokens=r.n_tokens, source_url=r.source_url) for r in rows])

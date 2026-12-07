@@ -8,6 +8,8 @@
     python -m scraper.admin user add --username alice --role viewer     (asks for the password)
     python -m scraper.admin models check   Phase 2: Ollama, models and a job on an ai-worker all work
     python -m scraper.admin models usage   Phase 2: model calls, tokens, time and cost so far
+    python -m scraper.admin rag chunk [--site S]   Phase 2: queue chunking of every current document
+    python -m scraper.admin rag stats              Phase 2: chunks per site and scheme
 """
 
 from __future__ import annotations
@@ -101,6 +103,24 @@ def models_usage() -> None:
     print(f"total cost: ${total:.2f} ({calls} calls, {seconds:.0f} s of model time)")
 
 
+def rag_chunk(site: str | None) -> None:
+    from .rag.store import ChunkStore
+    from .worker.ai_tasks import publish_chunk_jobs
+
+    ids = ChunkStore().to_chunk([site] if site else None)
+    publish_chunk_jobs(ids)
+    print(f"queued {len(ids)} documents for chunking (queue 'ai'); follow with: rag stats")
+
+
+def rag_stats() -> None:
+    from .rag.store import ChunkStore
+
+    print(f"{'site':<12} {'scheme':<9} {'documents':>9} {'chunks':>7} {'avg tokens':>10} {'max tokens':>10}")
+    for r in ChunkStore().stats():
+        print(f"{r.site_id:<12} {r.scheme:<9} {r.documents:>9} {r.chunks:>7} {r.avg_tokens:>10} "
+              f"{r.max_tokens:>10}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scraper.admin")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -123,7 +143,14 @@ def main(argv: list[str] | None = None) -> int:
     models = sub.add_parser("models", help="Phase 2 models").add_subparsers(dest="action", required=True)
     models.add_parser("check")
     models.add_parser("usage")
+    rag = sub.add_parser("rag", help="Phase 2 retrieval").add_subparsers(dest="action", required=True)
+    rag.add_parser("chunk").add_argument("--site")
+    rag.add_parser("stats")
     args = parser.parse_args(argv)
+
+    if args.cmd == "rag":
+        rag_chunk(args.site) if args.action == "chunk" else rag_stats()
+        return 0
 
     if args.cmd == "models":
         if args.action == "check":
