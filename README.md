@@ -28,7 +28,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | Task | Status |
 |---|---|
 | 1. Setup: pgvector, one interface for all model calls, model job queue, cache, cost tracking | ✅ done |
-| 2. Chunking | planned |
+| 2. Chunking (two schemes, chunk job, `GET /documents/{id}/chunks`) | ✅ done |
 | 3. Embeddings and re-indexing | planned |
 | 4. Hybrid search (keyword + vector) | planned |
 | 5. Cited answers (`POST /ask`) | planned |
@@ -400,6 +400,46 @@ ok    ran on c061bdf93e59 in 3.63 s (model called): {"dish": "Hummus", "ingredie
 
 Run again, the last line says `(from the cache)`: the same input is not sent to the model twice.
 
+## Phase 2: chunking (Task 2)
+
+Documents are cut along the structure Phase 1 already stored (headings, paragraphs, lists, tables), never
+into fixed-length character pieces (`scraper/rag/chunking.py`). Two schemes are built for every document, so
+the evaluation questions (Task 6) can compare them:
+
+| Scheme | How | Limit |
+|---|---|---|
+| `sections` | structure-aware: one chunk per heading section (`Hummus > Ingredients`); a long section is cut between blocks; sections under 40 tokens are joined to the next small one | 400 tokens |
+| `windows` | sentence-aware: sliding windows over whole sentences, list items and table rows inside a section, overlapping by about 30 tokens | 150 tokens |
+
+Rules in both schemes:
+
+- A table is cut only **between rows**, with its header repeated in every part; a list between items; a
+  paragraph between sentences. A single row or sentence longer than the limit stays whole.
+- **Selector fields are reused:** a `Recipe facts` chunk (servings, time, calories, diet, categories), and on
+  RecipeRadar one chunk per recipe built from its fields (title, author, calories, quantity + ingredient),
+  because its page blocks split every quantity from its ingredient.
+- Every chunk stores its **document ID, version, source URL and heading path** (`chunks` table). The text
+  given to the embedding model starts with the heading path, so "2 tablespoons" stays about hummus.
+- Chunks belong to one document *version*: search will only use the chunks of each page's current version,
+  so the old version's chunks stop being retrieved when a page changes.
+
+Chunking runs as a job on the ai-workers (`recipeai.ai.chunk_document`), is idempotent, and covers the sites in
+`RAG_SITES` (not the test sites):
+
+```bash
+docker compose exec api python -m scraper.admin rag chunk     # queue every current document
+docker compose exec api python -m scraper.admin rag stats
+```
+
+| Site | Documents | `sections` chunks (avg / max tokens) | `windows` chunks (avg / max tokens) |
+|---|---|---|---|
+| Wikibooks | 525 | 3,010 (99 / 399) | 3,935 (79 / 217) |
+| EatFresh | 557 | 2,748 (76 / 393) | 3,902 (55 / 150) |
+| RecipeRadar | 120 | 1,200 (106 / 270) | 1,317 (98 / 150) |
+| editable (demo) | 2 | 3 | 6 |
+
+See a document's chunks: `GET /api/documents/{id}/chunks?scheme=sections` (or in Swagger, `/api/docs`).
+
 **Phase 1 gaps:** none blocked Phase 2. Text is already stored as ordered blocks (headings, paragraphs,
 lists, tables) per document version, which is what structure-aware chunking needs.
 
@@ -492,6 +532,7 @@ scraper/api/              FastAPI app: main.py, deps.py (login + roles), schemas
 ui/                       web UI (React + TypeScript + Vite): src/pages (Login, Dashboard, Search, Documents,
                           DocumentPage), src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
+scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks in PostgreSQL)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
 tests/                    unit tests and saved HTML / robots.txt fixtures
