@@ -1,10 +1,11 @@
-"""The model cache (real PostgreSQL), with the offline fake models."""
+"""The model cache (real PostgreSQL) and the ai-worker smoke-test job, with the offline fake models."""
 
 import pytest
 
 from scraper.ai.cache import ModelCache
 from scraper.ai.fake import FakeChat, FakeEmbeddings
 from scraper.settings import Settings
+from scraper.worker import ai_tasks
 
 pytestmark = pytest.mark.integration
 
@@ -54,3 +55,11 @@ def test_usage_and_cost(db_engine):
     assert rows["chat"].cost_usd == 4 * 1 + 3 * 2
     assert rows["embed"].calls == 2 and rows["embed"].cost_usd == 0
 
+
+def test_ai_check_job_runs_the_whole_chain(db_engine, monkeypatch):
+    fake = Settings(llm_provider="fake", embed_dim=8)
+    monkeypatch.setattr(ai_tasks, "get_settings", lambda: fake)
+    first = ai_tasks.run_check(ModelCache(db_engine))
+    second = ai_tasks.run_check(ModelCache(db_engine))
+    assert first["dim"] == 8 and first["answer"] == {"ok": True} and not first["cached"]
+    assert second["cached"]

@@ -1,0 +1,67 @@
+"""Phase 2 model jobs, run by the ai-worker containers (queue "ai"), never inside an API request.
+
+    recipeai.ai.check   smoke test of the whole chain: queue -> ai-worker -> cache -> Ollama (one
+                        embedding and one small JSON answer). The result is left in Redis for
+                        `scraper.admin models check`.
+
+Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
+and jitter as the crawl jobs (scraper/backoff.py). Later tasks add the chunk-embedding and graph-extraction
+jobs here, with the dead-letter queue.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import socket
+
+import redis
+
+from ..ai import ModelError, get_chat_model, get_embedding_model
+from ..ai.cache import ModelCache
+from ..ai.prompts import load_prompt
+from ..backoff import backoff_delay
+from ..settings import get_settings
+from .celery_app import app
+
+log = logging.getLogger(__name__)
+
+CHECK_TEXT = "Hummus is a dip made from cooked chickpeas blended with tahini, lemon juice and garlic."
+CHECK_RESULT_KEY = "ai:check:{}"
+CHECK_RESULT_TTL_S = 600
+MAX_RETRIES = 4
+
+
+def retry_model_error(task, exc: ModelError):
+    """Retry a retryable model error with backoff; give up (raise) otherwise or after MAX_RETRIES."""
+    s = get_settings()
+    if exc.retryable and task.request.retries < MAX_RETRIES:
+        delay = backoff_delay(task.request.retries, s.backoff_base_s, s.backoff_cap_s)
+        log.warning("%s -> retry %d/%d in %.1fs", exc, task.request.retries + 1, MAX_RETRIES, delay)
+        raise task.retry(countdown=delay, exc=exc, max_retries=None)
+    raise exc
+
+
+def run_check(cache: ModelCache, text: str = CHECK_TEXT) -> dict:
+    s = get_settings()
+    chat, embedder = get_chat_model(s), get_embedding_model(s)
+    vector = cache.embed(embedder, [text])[0]
+    prompt = load_prompt("ai_check")
+    answer = cache.generate(chat, prompt.render(text=text), prompt_version=prompt.version, json=True)
+    return {"worker": socket.gethostname(), "embed_model": embedder.name, "dim": len(vector),
+            "chat_model": chat.name, "answer": answer.json(), "cached": answer.cached,
+            "tokens": answer.input_tokens + answer.output_tokens, "seconds": round(answer.seconds, 2)}
+
+
+@app.task(bind=True, name="recipeai.ai.check", acks_late=True, reject_on_worker_lost=True, max_retries=None)
+def ai_check(self, check_id: str) -> dict:
+    try:
+        result = run_check(ModelCache())
+    except ModelError as exc:
+        result = {"error": str(exc), "retryable": exc.retryable}
+        if exc.retryable and self.request.retries < MAX_RETRIES:
+            retry_model_error(self, exc)
+    r = redis.Redis.from_url(get_settings().redis_url)
+    r.set(CHECK_RESULT_KEY.format(check_id), json.dumps(result), ex=CHECK_RESULT_TTL_S)
+    log.info("ai check %s: %s", check_id, result)
+    return result
