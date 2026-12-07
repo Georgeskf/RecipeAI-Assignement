@@ -221,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(_status(store, args.crawl_id), indent=2))
     elif args.cmd == "dlq" and args.action == "list":
         for d in store.dead_letters():
-            print(f"#{d.id}  {d.attempts} attempts  {d.error_kind}/{d.http_status}  {d.url}")
+            print(f"#{d.id}  [{d.job}]  {d.attempts} attempts  {d.error_kind}/{d.http_status}  {d.url}")
             print(f"      {d.last_error}")
     elif args.cmd == "dlq" and args.action == "retry":
         print("re-queued" if control.retry_dead_letter(args.id, store) else "not found or already retried")

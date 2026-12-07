@@ -6,7 +6,8 @@ the same result as running it once, so:
 
   * rows are created with INSERT ... ON CONFLICT DO NOTHING (UNIQUE (crawl_id, url_hash));
   * a job that is already `done` or `failed` is skipped when it arrives again;
-  * the dead-letter entry is an upsert on (crawl_id, url_hash): one entry per URL, never two;
+  * the dead-letter entry is an upsert on (crawl_id, url_hash): one entry per URL, never two
+    (Phase 2 model jobs: on (job, document_id), one entry per job and document version);
   * crawl progress is counted from the rows (COUNT ... GROUP BY status), never kept as counters
     that a repeated job would increase twice.
 """
@@ -14,20 +15,29 @@ the same result as running it once, so:
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
-from .db.models import Crawl, CrawlUrl, DeadLetter
+from .db.models import Crawl, CrawlUrl, DeadLetter, Document
 from .db.session import session_scope
 from .fetcher import FetchError
 from .frontier import CrawlJob
 from .urls import url_hash
 
 ACTIVE = ("pending", "running", "retrying")
+MODEL_JOBS = ("index",)          # Phase 2 jobs of the ai-workers that can end in the dead-letter queue
 FINAL = ("done", "failed")
+
+
+@dataclass(frozen=True)
+class ModelJob:
+    """A failed model job sent back from the dead-letter queue: what to queue again."""
+    job: str                 # index
+    document_id: int
 
 
 def _now() -> datetime:
@@ -178,14 +188,36 @@ class CrawlStore:
                 q = q.where(DeadLetter.status == status)
             return list(s.scalars(q))
 
-    def retry_dead_letter(self, dead_letter_id: int) -> CrawlJob | None:
-        """Admin action: put a failed URL back in the queue (its crawl is reopened if it had finished).
+    def model_job_failed(self, job: str, document_id: int, error: str, *, attempts: int,
+                         http_status: int | None = None) -> bool:
+        """A model job (Phase 2) used up its retries: dead-letter entry for that job and document version,
+        upserted. False if the document no longer exists."""
+        with self._session() as s:
+            doc = s.get(Document, document_id)
+            if doc is None:
+                return False
+            values = {"job": job, "crawl_id": None, "document_id": document_id, "site_id": doc.site_id,
+                      "url_hash": url_hash(doc.url), "url": doc.url, "depth": 0, "mode": job,
+                      "last_error": error[:2000], "error_kind": "model", "http_status": http_status,
+                      "attempts": attempts, "status": "failed", "failed_at": _now(), "retried_at": None}
+            stmt = insert(DeadLetter).values(values)
+            s.execute(stmt.on_conflict_do_update(
+                index_elements=["job", "document_id"], index_where=DeadLetter.document_id.is_not(None),
+                set_={k: stmt.excluded[k] for k in ("last_error", "http_status", "attempts", "status",
+                                                    "failed_at", "retried_at")}))
+        return True
+
+    def retry_dead_letter(self, dead_letter_id: int) -> CrawlJob | ModelJob | None:
+        """Admin action: put a failed job back in the queue. A crawl job's URL gets a fresh set of attempts
+        and its crawl is reopened if it had finished; a model job is simply queued again.
         Returns the job to publish, or None if the entry does not exist / was already retried."""
         with self._session() as s:
             dl = s.get(DeadLetter, dead_letter_id, with_for_update=True)
             if dl is None or dl.status != "failed":
                 return None
             dl.status, dl.retried_at = "retried", _now()
+            if dl.job in MODEL_JOBS:
+                return ModelJob(dl.job, dl.document_id)
             s.execute(update(CrawlUrl)
                       .where(CrawlUrl.crawl_id == dl.crawl_id, CrawlUrl.url_hash == dl.url_hash)
                       # attempts back to 0: the URL gets a full set of retries again (the site may be fixed)

@@ -8,7 +8,9 @@
                                 by `rag index` and by the crawl job for every new or changed version.
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
-and jitter as the crawl jobs (scraper/backoff.py). Later tasks add the graph-extraction jobs here.
+and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
+in a way a retry cannot fix) goes to the same dead-letter queue as the crawl jobs, where an admin can send
+it back (`dlq retry ID`, the API or the dashboard). Later tasks add the graph-extraction jobs here.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from ..ai import ModelError, get_chat_model, get_embedding_model
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
+from ..jobs import CrawlStore
 from ..rag import indexing
 from ..rag.store import ChunkStore
 from ..settings import get_settings
@@ -92,8 +95,13 @@ def index_document(self, document_id: int) -> dict:
         result = indexing.index_document(document_id, store=ChunkStore(), cache=ModelCache(),
                                          embedder=get_embedding_model(get_settings()))
     except ModelError as exc:
-        retry_model_error(self, exc)
-        raise
+        if exc.retryable and self.request.retries < MAX_RETRIES:
+            retry_model_error(self, exc)
+        CrawlStore().model_job_failed("index", document_id, str(exc), attempts=self.request.retries + 1,
+                                      http_status=exc.status)
+        log.error("document %s: indexing failed after %d attempts, sent to the dead-letter queue: %s",
+                  document_id, self.request.retries + 1, exc)
+        return {"document_id": document_id, "dead_letter": str(exc)}
     log.info("document %s indexed: %s new chunks, %d vectors (%d from the model, %d from the cache)",
              document_id, result.chunked or "no", result.embedded, result.sent_to_model, result.from_cache)
     return {"document_id": document_id, "chunked": result.chunked, "embedded": result.embedded,

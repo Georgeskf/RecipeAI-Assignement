@@ -257,10 +257,11 @@ function DeadLetters({ onRetried }: { onRetried: () => void }) {
       {dlq.data && dlq.data.items.length > 0 && (
         <div className="scroll">
         <table>
-          <thead><tr><th>URL</th><th>Site</th><th>Attempts</th><th>Error</th><th>Failed at</th><th /></tr></thead>
+          <thead><tr><th>Job</th><th>URL</th><th>Site</th><th>Attempts</th><th>Error</th><th>Failed at</th><th /></tr></thead>
           <tbody>
             {dlq.data.items.map((d) => (
               <tr key={d.id}>
+                <td>{d.job === "index" ? `index (doc ${d.document_id})` : "crawl"}</td>
                 <td className="small url">{d.url}</td>
                 <td>{d.site}</td>
                 <td>{d.attempts}</td>

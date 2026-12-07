@@ -35,6 +35,13 @@ UPGRADES = [
     f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding vector({EMBED_DIM})",
     "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embed_model varchar(128)",
     "CREATE INDEX IF NOT EXISTS ix_chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops)",
+    # Phase 2, Task 3: failed model jobs in the dead-letter queue (no crawl, a document version instead)
+    "ALTER TABLE dead_letters ADD COLUMN IF NOT EXISTS job varchar(16) NOT NULL DEFAULT 'crawl'",
+    "ALTER TABLE dead_letters ADD COLUMN IF NOT EXISTS document_id bigint "
+    "REFERENCES documents (id) ON DELETE CASCADE",
+    "ALTER TABLE dead_letters ALTER COLUMN crawl_id DROP NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_dead_letter_job ON dead_letters (job, document_id) "
+    "WHERE document_id IS NOT NULL",
 ]
 
 

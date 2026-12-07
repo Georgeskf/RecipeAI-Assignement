@@ -46,6 +46,9 @@ Phase 2, Task 2:
 
 Phase 2, Task 3:
 
+  dead_letters        also holds the model jobs that failed after all their retries: job = 'index' and the
+                      document version, no crawl (crawl jobs keep job = 'crawl'). One entry per job and
+                      version (partial unique index uq_dead_letter_job).
   chunks.embedding    the chunk's vector (pgvector, EMBED_DIM dimensions) and the model that made it, with an
                       HNSW index for cosine distance. NULL until the ai-worker has embedded the chunk.
 """
@@ -69,6 +72,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
+from sqlalchemy import text as sql
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -130,10 +134,16 @@ class CrawlUrl(Base):
 
 class DeadLetter(Base):
     __tablename__ = "dead_letters"
-    __table_args__ = (UniqueConstraint("crawl_id", "url_hash", name="uq_dead_letter"),)
+    __table_args__ = (
+        UniqueConstraint("crawl_id", "url_hash", name="uq_dead_letter"),
+        Index("uq_dead_letter_job", "job", "document_id", unique=True,
+              postgresql_where=sql("document_id IS NOT NULL")),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    crawl_id: Mapped[str] = mapped_column(ForeignKey("crawls.id", ondelete="CASCADE"))
+    job: Mapped[str] = mapped_column(String(16), default="crawl", server_default="crawl")   # crawl | index
+    crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="CASCADE"))   # crawl jobs
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))  # model
     site_id: Mapped[str] = mapped_column(String(64), index=True)
     url_hash: Mapped[str] = mapped_column(String(40))
     url: Mapped[str] = mapped_column(Text)

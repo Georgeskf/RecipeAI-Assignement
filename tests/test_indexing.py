@@ -171,3 +171,81 @@ def test_site_filter_and_other_models_vectors(db_engine, embedder):
     assert {h.site_id for h in search(db_engine, embedder, text, k=50, sites=["eatfresh"])} == {"eatfresh"}
     from scraper.rag.vector import vector_search
     assert vector_search(embedder.vector(text), model="other", engine=db_engine) == []
+
+
+# --------------------------------------------------------------------------- failures: retries, dead-letter queue
+
+
+class Down:
+    """An embedding model that always fails, like Ollama stopped or overloaded."""
+    name = "fake-embed"
+
+    def __init__(self, retryable=True):
+        self.retryable = retryable
+
+    def embed(self, texts, *, kind="document"):
+        raise ModelError("connection refused", retryable=self.retryable)
+
+
+class RetryRequested(Exception):
+    pass
+
+
+@pytest.fixture
+def job(db_engine, monkeypatch):
+    """Run the index job with a given model and number of earlier tries; retries are recorded, not sent."""
+    from scraper.jobs import CrawlStore
+    monkeypatch.setattr(ai_tasks, "ChunkStore", lambda: ChunkStore(db_engine))
+    monkeypatch.setattr(ai_tasks, "ModelCache", lambda: ModelCache(db_engine))
+    monkeypatch.setattr(ai_tasks, "CrawlStore", lambda: CrawlStore(db_engine))
+    countdowns = []
+
+    def fake_retry(countdown=None, exc=None, max_retries=None):
+        countdowns.append(countdown)
+        return RetryRequested()
+    monkeypatch.setattr(ai_tasks.index_document, "retry", fake_retry)
+
+    def run_job(document_id, model, retries=0):
+        monkeypatch.setattr(ai_tasks, "get_embedding_model", lambda settings: model)
+        ai_tasks.index_document.push_request(retries=retries)
+        try:
+            return ai_tasks.index_document.run(document_id)
+        finally:
+            ai_tasks.index_document.pop_request()
+    run_job.countdowns = countdowns
+    return run_job
+
+
+def test_a_model_error_is_retried_with_backoff(db_engine, job):
+    doc = new_version(db_engine, blocks())
+    for attempt in range(ai_tasks.MAX_RETRIES):
+        with pytest.raises(RetryRequested):
+            job(doc, Down(), retries=attempt)
+    assert len(job.countdowns) == ai_tasks.MAX_RETRIES and job.countdowns[0] < job.countdowns[-1]
+
+
+def test_after_the_last_retry_the_job_goes_to_the_dead_letter_queue(db_engine, job, embedder, monkeypatch):
+    from scraper import control
+    from scraper.jobs import CrawlStore
+    doc = new_version(db_engine, blocks())
+    result = job(doc, Down(), retries=ai_tasks.MAX_RETRIES)
+    assert result["dead_letter"] == "connection refused"
+    job(doc, Down(), retries=ai_tasks.MAX_RETRIES)                       # fails again: still one entry
+    letter, = CrawlStore(db_engine).dead_letters()
+    assert (letter.job, letter.document_id, letter.crawl_id) == ("index", doc, None)
+    assert letter.attempts == ai_tasks.MAX_RETRIES + 1 and letter.error_kind == "model"
+    assert letter.url == URL and letter.site_id == "wikibooks"
+
+    queued = []
+    monkeypatch.setattr(ai_tasks, "publish_index_jobs", queued.extend)
+    assert control.retry_dead_letter(letter.id, CrawlStore(db_engine))    # admin: send it back
+    assert queued == [doc]
+    assert CrawlStore(db_engine).retry_dead_letter(letter.id) is None     # only once
+    assert job(doc, embedder)["embedded"] > 0                             # Ollama is back: indexed
+
+
+def test_an_error_a_retry_cannot_fix_goes_to_the_dead_letter_queue_at_once(db_engine, job):
+    from scraper.jobs import CrawlStore
+    doc = new_version(db_engine, blocks())
+    assert "dead_letter" in job(doc, Down(retryable=False))
+    assert job.countdowns == [] and CrawlStore(db_engine).dead_letters()[0].attempts == 1
