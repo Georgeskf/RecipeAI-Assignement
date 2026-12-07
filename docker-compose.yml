@@ -32,8 +32,10 @@ x-app-image: &app-image
 
 services:
   # ------------------------------------------------------------------ infrastructure
-  postgres:                   # documents, versions, links, full-text index
-    image: postgres:16-alpine
+  postgres:                   # documents, versions, links, full-text index, vectors (pgvector)
+    build: { context: ., dockerfile: docker/Dockerfile, target: postgres }
+    image: recipeai-postgres
+    pull_policy: build
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-scraper}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scraper}

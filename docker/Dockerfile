@@ -3,6 +3,7 @@
 #   worker - the crawl worker: Microsoft's Playwright image (Ubuntu 24.04 + Python 3.12), which ships
 #            headless Chromium and its system libraries for the Playwright version in requirements.txt
 #   autoscaler - bonus: Docker CLI + Python
+#   postgres - PostgreSQL 16 (same Alpine image as before, so existing data stays valid) + pgvector
 #   ui     - the web UI: built with Node, served by nginx (which also forwards /api to the API)
 # Each component still runs in its own container; docker-compose.yml picks the target per service.
 
@@ -74,3 +75,15 @@ RUN npm run build
 FROM nginx:1.27-alpine AS ui
 COPY ui/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=ui-build /ui/dist /usr/share/nginx/html
+
+# ------------------------------------------------------------------ postgres + pgvector (Phase 2)
+# The official postgres:16-alpine image with the pgvector extension compiled in. Keeping the same base
+# image as Phase 1 means the existing data volume works unchanged (a Debian-based image could change
+# how text is sorted in the existing indexes).
+FROM postgres:16-alpine AS postgres
+ARG PGVECTOR_VERSION=v0.8.0
+RUN apk add --no-cache --virtual .build-deps git build-base \
+ && git clone --branch ${PGVECTOR_VERSION} --depth 1 https://github.com/pgvector/pgvector.git /tmp/pgvector \
+ && make -C /tmp/pgvector with_llvm=no OPTFLAGS="" \
+ && make -C /tmp/pgvector with_llvm=no install \
+ && rm -rf /tmp/pgvector && apk del .build-deps
