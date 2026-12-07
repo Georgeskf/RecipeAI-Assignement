@@ -1,4 +1,4 @@
-# RecipeAI: Distributed Recipe Scraper (Phase 1)
+# RecipeAI: Distributed Recipe Scraper (Phase 1) and RAG / GraphRAG (Phase 2)
 
 A distributed, fault-tolerant crawler that collects recipes from three websites, cleans each page
 into structured blocks (headings, paragraphs, lists, tables), keeps every version, and serves the
@@ -17,6 +17,29 @@ data model, technology choices, fault tolerance and benchmark, compliance).
 | 4. Data processing and storage | ✅ done |
 | 5. API (roles, OpenAPI, full-text search) | ✅ done |
 | 6. Web UI (login, dashboard, search, document page) | ✅ done |
+
+The Phase 1 submission is kept unchanged under the Git tag [`phase-1`](../../tree/phase-1).
+
+### Phase 2: question answering with citations
+
+**Track: Track 1, GraphRAG.** Entities and relationships are extracted with an LLM, stored as a graph in
+PostgreSQL, and graph traversal is combined with vector search to answer multi-hop questions.
+
+| Task | Status |
+|---|---|
+| 1. Setup: pgvector, one interface for all model calls, model job queue, cache, cost tracking | ✅ done |
+| 2. Chunking | planned |
+| 3. Embeddings and re-indexing | planned |
+| 4. Hybrid search (keyword + vector) | planned |
+| 5. Cited answers (`POST /ask`) | planned |
+| 6. Evaluation (30 questions) | planned |
+| 7. Ontology | planned |
+| 8. Graph extraction | planned |
+| 9. Entity resolution and updates | planned |
+| 10. Graph retrieval | planned |
+| 11. UI: Ask page and graph view | planned |
+| 12. RAG vs GraphRAG comparison, bonuses | planned |
+| 13. Report and deliverables | planned |
 
 ## The three sites
 
@@ -327,6 +350,59 @@ docker compose ps worker                 # recipeai-worker-1 ... recipeai-worker
 docker compose up -d --scale worker=1    # back to one
 ```
 
+## Phase 2: models (Task 1)
+
+All model work runs on local models served by [Ollama](https://ollama.com), on the host computer (it uses
+the Mac's GPU; containers reach it at `http://host.docker.internal:11434`).
+
+| Role | Model | Why | Alternative considered |
+|---|---|---|---|
+| LLM (answers, graph extraction) | `qwen2.5:7b-instruct` | Free, private, runs on a laptop (4.7 GB); reliable JSON output, which validated extraction needs | `llama3.2:3b`: faster and smaller, weaker at structured output. A hosted model (e.g. Claude) answers better but costs money per token |
+| Embeddings | `bge-m3` (1024 dims) | Strong retrieval quality, long inputs (8k tokens), no special prefixes | `nomic-embed-text` (768 dims): 4x smaller and faster, lower retrieval scores |
+
+Setup, once, on the host:
+
+```bash
+ollama pull qwen2.5:7b-instruct
+ollama pull bge-m3
+docker compose up -d --build
+docker compose exec api python -m scraper.admin models check    # every link of the chain, see below
+docker compose exec api python -m scraper.admin models usage    # calls, tokens, time and cost so far
+```
+
+How it fits together:
+
+- **One interface** (`scraper/ai/base.py`): `ChatModel.generate()` and `EmbeddingModel.embed()`. The rest of
+  the code never calls Ollama directly, so changing a model is one setting (`LLM_MODEL`, `EMBED_MODEL`,
+  `EMBED_DIM`), and another provider is one new class. `LLM_PROVIDER=fake` gives deterministic offline
+  models for the tests and CI.
+- **Model work runs as queued jobs** on separate `ai-worker` containers (queue `ai`), never inside an API
+  request. Crawl workers and ai-workers scale separately (`--scale ai-worker=2`), and a slow LLM never holds
+  up crawling. Retryable model errors (Ollama busy, timeouts, 5xx) use the Phase 1 backoff with jitter.
+- **Cache by content hash** (table `model_cache`): the key is a hash of model + prompt version + input, so
+  unchanged content is never embedded or sent to the LLM twice. A prompt's version is the hash of its
+  template file (`scraper/ai/prompts/`), so editing a prompt invalidates only its own cached answers.
+- **Cost:** every real call is stored with its tokens and time; `models usage` adds them up. Local models
+  cost $0 in money; the report gives the compute time. Prices per million tokens can be set
+  (`LLM_PRICE_*`) if a hosted model is used.
+- **PostgreSQL + pgvector:** the `postgres` image is the same `postgres:16-alpine` as Phase 1 with pgvector
+  0.8.0 compiled in, so the existing data volume keeps working.
+
+`models check` output:
+
+```
+ok    Ollama reachable, 5 models installed
+ok    both models installed
+ok    bge-m3 returns 1024-dimensional vectors
+...   job 05dd754be2db sent to queue 'ai', waiting for an ai-worker
+ok    ran on c061bdf93e59 in 3.63 s (model called): {"dish": "Hummus", "ingredients": [...]}
+```
+
+Run again, the last line says `(from the cache)`: the same input is not sent to the model twice.
+
+**Phase 1 gaps:** none blocked Phase 2. Text is already stored as ordered blocks (headings, paragraphs,
+lists, tables) per document version, which is what structure-aware chunking needs.
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -381,7 +457,8 @@ production build) in parallel, then **build**
 
 ```
 docker-compose.yml        all containers; `--scale worker=N`
-docker/Dockerfile         images: app (API, scheduler, test server), worker (headless Chromium), autoscaler
+docker/Dockerfile         images: app (API, scheduler, test server), worker (headless Chromium), autoscaler,
+                          postgres (+ pgvector), ui
 .env.example              every setting, with safe placeholder values
 config/sites.yaml         per-site crawl rules
 scraper/settings.py       settings from environment variables
@@ -414,7 +491,9 @@ scraper/search.py         full-text search (PostgreSQL tsvector + GIN index), sa
 scraper/api/              FastAPI app: main.py, deps.py (login + roles), schemas.py, routes/ (one file per area)
 ui/                       web UI (React + TypeScript + Vite): src/pages (Login, Dashboard, Search, Documents,
                           DocumentPage), src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
-scraper/worker/           Celery app, crawl task, per-worker context and heartbeats
+scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
+scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
+                          cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
 tests/                    unit tests and saved HTML / robots.txt fixtures
 .github/workflows/ci.yml  CI pipeline
 ```
