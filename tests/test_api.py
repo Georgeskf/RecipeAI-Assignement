@@ -141,7 +141,7 @@ def test_wrong_credentials_are_refused(api, username, password):
 
 
 @pytest.mark.parametrize("path", ["/documents", "/search?q=hummus", "/crawls/c1", "/pages/1/raw", "/stats",
-                                  "/sites", "/dlq"])
+                                  "/sites", "/dlq", "/documents/1/chunks"])
 def test_every_endpoint_except_health_needs_a_token(api, path):
     assert api.get(path).status_code == 401
     assert api.get(path, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
@@ -249,6 +249,21 @@ def test_version_history(api):
     v1, v2 = h["versions"]
     assert (v1["version"], v1["blocks_added"], v1["blocks_removed"]) == (1, 2, 0)
     assert (v2["version"], v2["blocks"], v2["blocks_added"], v2["blocks_removed"]) == (2, 3, 1, 0)
+
+
+def test_document_chunks(api, db_engine):
+    from scraper.rag.store import ChunkStore
+
+    url = f"/documents/{api.ids['hummus_v2']}/chunks"
+    empty = api.get(url, headers=api.viewer).json()
+    assert empty["chunks"] == [] and empty["version"] == 2 and empty["scheme"] == "sections"
+    ChunkStore(db_engine).chunk(api.ids["hummus_v2"])
+    sections = api.get(url, headers=api.viewer).json()["chunks"]
+    windows = api.get(url + "?scheme=windows", headers=api.viewer).json()["chunks"]
+    assert sections and windows
+    assert sections[0]["heading_path"][0] == "Hummus" and sections[0]["n_tokens"] > 0
+    assert api.get(url + "?scheme=other", headers=api.viewer).status_code == 422
+    assert api.get("/documents/999999/chunks", headers=api.viewer).status_code == 404
 
 
 # ------------------------------------------------------------------ full-text search

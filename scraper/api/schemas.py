@@ -199,6 +199,22 @@ class VersionHistory(BaseModel):
     versions: list[Version]
 
 
+class ChunkOut(BaseModel):
+    position: int
+    heading_path: list[str] = Field(description='e.g. ["Hummus", "Ingredients"]')
+    text: str
+    n_tokens: int = Field(description="estimated tokens (words x 1.3)")
+    source_url: str | None = Field(None, description="RecipeRadar: the recipe's own website")
+
+
+class ChunkList(BaseModel):
+    document_id: int
+    version: int
+    url: str
+    scheme: Literal["sections", "windows"]
+    chunks: list[ChunkOut] = Field(description="empty until the chunking job has run for this version")
+
+
 # ------------------------------------------------------------------ search
 
 class SearchHit(BaseModel):
