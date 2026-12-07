@@ -29,6 +29,12 @@ API (Task 5):
   documents.search_vector
                       full-text index: a tsvector computed by PostgreSQL from the title (weight A) and
                       the text (weight B), with a GIN index, so /search never scans with LIKE '%term%'.
+
+Phase 2, Task 1:
+
+  model_cache         one row per model call actually made (LLM answer or embedding), keyed by a hash of
+                      model + prompt version + input. The same input is never sent to a model twice, and
+                      the tokens and seconds of every call are kept for the cost report.
 """
 
 from __future__ import annotations
@@ -36,10 +42,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    REAL,
     BigInteger,
     Boolean,
     Computed,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -47,7 +55,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # The full-text index of a document: title words weigh more (A) than body words (B). 'english' reduces
@@ -241,3 +249,18 @@ class RejectedDocument(Base):
     url: Mapped[str] = mapped_column(Text)
     reason: Mapped[str] = mapped_column(Text)
     rejected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ModelCacheEntry(Base):
+    __tablename__ = "model_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)          # sha256 of the call's input
+    kind: Mapped[str] = mapped_column(String(16), index=True)               # chat | embed
+    model: Mapped[str] = mapped_column(String(128))
+    prompt_version: Mapped[str | None] = mapped_column(String(80))         # chat only, e.g. ai_check@3f2a...
+    text: Mapped[str | None] = mapped_column(Text)                          # chat: the answer
+    vector: Mapped[list[float] | None] = mapped_column(ARRAY(REAL))         # embed: the vector
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
