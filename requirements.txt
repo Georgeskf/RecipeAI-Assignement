@@ -11,6 +11,7 @@ httpx==0.27.2
 PyYAML==6.0.2
 playwright==1.48.0
 SQLAlchemy==2.0.36
+pgvector==0.3.6              # vector column type for SQLAlchemy (Phase 2 embeddings)
 pydantic==2.9.2
 PyJWT==2.10.1                # signed login tokens for the API
 python-multipart==0.0.17     # login form parsing (FastAPI OAuth2 form)

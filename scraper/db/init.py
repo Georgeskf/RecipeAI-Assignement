@@ -3,7 +3,8 @@
     0. enable the PostgreSQL extensions (pgvector, Phase 2)
     1. create the tables that do not exist yet
     2. add what later tasks added to existing tables (a database created before Task 5 has no
-       full-text column yet; CREATE TABLE IF NOT EXISTS does not change existing tables)
+       full-text column yet, one created before Phase 2 Task 3 no chunk vectors; CREATE TABLE IF NOT
+       EXISTS does not change existing tables)
     3. create the API accounts from the environment (ADMIN_* and VIEWER_*), or update their password
 """
 
@@ -18,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 from ..auth import UserStore
 from ..logging_setup import setup_logging
 from ..settings import get_settings
-from .models import SEARCH_VECTOR_SQL, Base
+from .models import EMBED_DIM, SEARCH_VECTOR_SQL, Base
 from .session import get_engine
 
 log = logging.getLogger(__name__)
@@ -30,6 +31,10 @@ UPGRADES = [
     f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS search_vector tsvector "
     f"GENERATED ALWAYS AS ({SEARCH_VECTOR_SQL}) STORED",
     "CREATE INDEX IF NOT EXISTS ix_documents_search ON documents USING gin (search_vector)",
+    # Phase 2, Task 3: chunk vectors (a chunks table made in Task 2 has no vector column yet)
+    f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding vector({EMBED_DIM})",
+    "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embed_model varchar(128)",
+    "CREATE INDEX IF NOT EXISTS ix_chunks_embedding ON chunks USING hnsw (embedding vector_cosine_ops)",
 ]
 
 

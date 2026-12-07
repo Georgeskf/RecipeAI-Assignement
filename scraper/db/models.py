@@ -43,12 +43,18 @@ Phase 2, Task 2:
                       source URL and the hash of the text the embedding model sees. Because a chunk belongs
                       to a version, search uses only the chunks of each page's current version: when a page
                       changes, the chunks of its old version stop being retrieved.
+
+Phase 2, Task 3:
+
+  chunks.embedding    the chunk's vector (pgvector, EMBED_DIM dimensions) and the model that made it, with an
+                      HNSW index for cosine distance. NULL until the ai-worker has embedded the chunk.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     REAL,
     BigInteger,
@@ -70,6 +76,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 # words to their stem, so "chickpeas" finds "chickpea" and "baking" finds "bake".
 SEARCH_VECTOR_SQL = ("setweight(to_tsvector('english', coalesce(title, '')), 'A') || "
                      "setweight(to_tsvector('english', coalesce(text, '')), 'B')")
+
+
+# Size of the chunk vectors: bge-m3 gives 1024 numbers (EMBED_DIM in the settings must match). A model with
+# another size needs a new column and a full re-index.
+EMBED_DIM = 1024
 
 
 def utcnow() -> datetime:
@@ -279,6 +290,8 @@ class ChunkRow(Base):
     __table_args__ = (
         UniqueConstraint("document_id", "scheme", "position", name="uq_chunk"),
         Index("ix_chunks_scheme_site", "scheme", "site_id"),
+        Index("ix_chunks_embedding", "embedding", postgresql_using="hnsw",
+              postgresql_ops={"embedding": "vector_cosine_ops"}),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -294,4 +307,6 @@ class ChunkRow(Base):
     n_tokens: Mapped[int] = mapped_column(Integer)
     source_url: Mapped[str | None] = mapped_column(Text)        # RecipeRadar: the recipe's own site
     content_hash: Mapped[str] = mapped_column(String(64), index=True)   # sha256 of heading path + text
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))   # NULL until embedded
+    embed_model: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
