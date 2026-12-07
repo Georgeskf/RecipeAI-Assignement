@@ -15,6 +15,10 @@ Fault tolerance:
 Rate limits without blocking: if a site's shared limit has no free slot within RATE_DEFER_AFTER_S, the
 job is put back in the queue with a delay (not counted as an attempt) and the worker takes the next
 job, which may belong to another site. So one slow site cannot keep every worker waiting.
+
+Re-indexing (Phase 2): when a page of a site in RAG_SITES gets a new version, an index job for that version
+is queued for the ai-workers. If a worker dies between saving the version and queuing that job,
+`python -m scraper.admin rag index` finds the version without vectors and queues it again.
 """
 
 from __future__ import annotations
@@ -30,7 +34,9 @@ from ..crawler import RateLimited
 from ..fetcher import FetchError
 from ..frontier import CrawlJob
 from ..logging_setup import quiet_libraries
+from ..rag.store import indexed_sites
 from ..settings import get_settings
+from .ai_tasks import publish_index_jobs
 from .celery_app import app
 from .context import close_context, get_context
 
@@ -104,6 +110,10 @@ def crawl_page(self, job_data: dict) -> str:
         children += [c for c in out.candidates if c.url in missing and c.url not in queued]
     ctx.store.add_pending(children)       # rows first, then messages: a lost message is found again
     publish(children)
+    if out.document_id is not None and site.id in indexed_sites():
+        # Re-indexing (Phase 2): a new or changed page gets its new version chunked and embedded on the
+        # ai-workers. Only this page; its old version's chunks are no longer used by search.
+        publish_index_jobs([out.document_id])
 
     outcome = out.skipped or (out.change.value if out.change else "links_only")
     ctx.store.done(job, outcome, out.status)

@@ -151,7 +151,7 @@ class PostgresStore:
                                 header=t.get("header"), rows=t["rows"], n_rows=len(t["rows"]), n_cols=n_cols))
         page.content_hash, page.current_version, page.current_document_id = out.content_hash, version, row.id
         page.status, page.removed_at = "active", None
-        out.version = version
+        out.version, out.document_id = version, row.id
 
     def _record_links(self, s, page: Page, links, now: datetime) -> None:
         rows = {url_hash(link.url): {"source_page_id": page.id, "target_url": link.url,
