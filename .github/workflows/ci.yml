@@ -22,8 +22,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     services:
-      postgres:                     # real PostgreSQL for the idempotency / dead-letter tests
-        image: postgres:16-alpine
+      postgres:                     # real PostgreSQL (with pgvector) for the integration tests
+        image: pgvector/pgvector:pg16
         env: { POSTGRES_USER: scraper, POSTGRES_PASSWORD: scraper, POSTGRES_DB: scraper_test }
         ports: ["5432:5432"]
         options: >-

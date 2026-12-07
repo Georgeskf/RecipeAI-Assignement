@@ -24,6 +24,17 @@ x-app-env: &app-env
   ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
   VIEWER_USERNAME: ${VIEWER_USERNAME:-viewer}
   VIEWER_PASSWORD: ${VIEWER_PASSWORD:-viewer}
+  # Phase 2 models: Ollama runs on the host (it uses the Mac's GPU), see README "Phase 2"
+  LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+  OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+  LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b-instruct}
+  LLM_NUM_CTX: ${LLM_NUM_CTX:-8192}
+  LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-180}
+  EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
+  EMBED_DIM: ${EMBED_DIM:-1024}
+  LLM_PRICE_IN_PER_MTOK: ${LLM_PRICE_IN_PER_MTOK:-0}
+  LLM_PRICE_OUT_PER_MTOK: ${LLM_PRICE_OUT_PER_MTOK:-0}
+  EMBED_PRICE_PER_MTOK: ${EMBED_PRICE_PER_MTOK:-0}
 
 x-app-image: &app-image
   build: { context: ., dockerfile: docker/Dockerfile, target: app }
@@ -32,8 +43,10 @@ x-app-image: &app-image
 
 services:
   # ------------------------------------------------------------------ infrastructure
-  postgres:                   # documents, versions, links, full-text index
-    image: postgres:16-alpine
+  postgres:                   # documents, versions, links, full-text index, vectors (pgvector)
+    build: { context: ., dockerfile: docker/Dockerfile, target: postgres }
+    image: recipeai-postgres
+    pull_policy: build
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-scraper}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scraper}
@@ -82,6 +95,7 @@ services:
     <<: *app-image
     environment: *app-env
     ports: ["8000:8000"]      # http://localhost:8000/health and /docs
+    extra_hosts: &ollama-host ["host.docker.internal:host-gateway"]   # Ollama on the host (also on Linux)
     depends_on: &depends-on-infra
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -116,6 +130,22 @@ services:
     depends_on: *depends-on-infra
     init: true                # forwards signals and reaps child processes
     stop_grace_period: 30s    # warm shutdown: finish the current job before stopping
+    restart: unless-stopped
+
+  ai-worker:                  # Phase 2: model jobs (embeddings, LLM), queue "ai"
+    # Same image as the crawl worker, but its own queue: long LLM jobs never hold up crawling, and the
+    # two kinds of workers scale separately (docker compose up -d --scale ai-worker=2).
+    build: { context: ., dockerfile: docker/Dockerfile, target: worker }
+    image: recipeai-worker
+    pull_policy: build
+    environment:
+      <<: *app-env
+      WORKER_KIND: ai
+    command: ["sh", "-c", "exec celery -A scraper.worker.celery_app worker -Q ai --concurrency=${AI_CONCURRENCY:-2} -n ai@%h --loglevel=${LOG_LEVEL:-INFO}"]
+    extra_hosts: *ollama-host
+    depends_on: *depends-on-infra
+    init: true
+    stop_grace_period: 60s
     restart: unless-stopped
 
   scheduler:                  # periodic safety jobs: re-publish lost jobs, mark finished crawls

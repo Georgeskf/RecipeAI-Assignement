@@ -52,12 +52,14 @@ def db_engine():
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL not set (PostgreSQL integration test)")
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, text
 
     from scraper.db.models import Base
     from scraper.db.session import sqlalchemy_url
 
     engine = create_engine(sqlalchemy_url(url))
+    with engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     yield engine

@@ -20,6 +20,7 @@ job, which may belong to another site. So one slow site cannot keep every worker
 from __future__ import annotations
 
 import logging
+import os
 import random
 
 from celery.signals import worker_process_init, worker_process_shutdown
@@ -39,7 +40,8 @@ log = logging.getLogger(__name__)
 @worker_process_init.connect
 def _start_worker_process(**_):
     quiet_libraries()
-    get_context().heartbeat.start()
+    if os.environ.get("WORKER_KIND") != "ai":     # ai-workers do not crawl: not counted as crawl workers
+        get_context().heartbeat.start()
 
 
 @worker_process_shutdown.connect

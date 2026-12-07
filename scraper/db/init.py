@@ -1,5 +1,6 @@
 """Prepare the database. Run once at startup by the `migrate` container; safe to run again (idempotent).
 
+    0. enable the PostgreSQL extensions (pgvector, Phase 2)
     1. create the tables that do not exist yet
     2. add what later tasks added to existing tables (a database created before Task 5 has no
        full-text column yet; CREATE TABLE IF NOT EXISTS does not change existing tables)
@@ -22,6 +23,9 @@ from .session import get_engine
 
 log = logging.getLogger(__name__)
 
+# Extensions first: tables created by create_all may need them (Phase 2: vector columns).
+EXTENSIONS = ["CREATE EXTENSION IF NOT EXISTS vector"]       # pgvector
+
 UPGRADES = [
     f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS search_vector tsvector "
     f"GENERATED ALWAYS AS ({SEARCH_VECTOR_SQL}) STORED",
@@ -40,6 +44,12 @@ def wait_for_db(timeout_s: float = 60) -> None:
                 raise
             log.info("waiting for the database...")
             time.sleep(2)
+
+
+def create_extensions(engine=None) -> None:
+    with (engine or get_engine()).begin() as conn:
+        for statement in EXTENSIONS:
+            conn.execute(text(statement))
 
 
 def upgrade(engine=None) -> None:
@@ -65,6 +75,7 @@ def seed_users(store: UserStore | None = None) -> list[str]:
 def main() -> None:
     setup_logging()
     wait_for_db()
+    create_extensions()
     Base.metadata.create_all(get_engine())   # CREATE TABLE IF NOT EXISTS for every model
     upgrade()
     log.info("accounts ready: %s", ", ".join(seed_users()) or "none")

@@ -6,6 +6,8 @@ so `docker compose up --scale worker=4` simply adds consumers.
 Queues:
   crawl        one message per URL to visit
   maintenance  small periodic jobs from the scheduler (kept apart so they never wait behind a big crawl)
+  ai           Phase 2 model jobs (embeddings, LLM calls), consumed by the ai-worker containers only,
+               so a slow LLM never holds up crawling and each kind of worker scales on its own
 """
 
 from __future__ import annotations
@@ -19,12 +21,15 @@ from ..settings import get_settings
 
 settings = get_settings()
 
-app = Celery("recipeai", broker=settings.broker_url, backend=None, include=["scraper.worker.tasks"])
+app = Celery("recipeai", broker=settings.broker_url, backend=None,
+             include=["scraper.worker.tasks", "scraper.worker.ai_tasks"])
 app.conf.update(
-    task_queues=[Queue(settings.queue_name, durable=True), Queue("maintenance", durable=True)],
+    task_queues=[Queue(settings.queue_name, durable=True), Queue("maintenance", durable=True),
+                 Queue(settings.ai_queue, durable=True)],
     task_default_queue=settings.queue_name,
     task_routes={"recipeai.requeue_stale": {"queue": "maintenance"},
-                 "recipeai.finish_crawls": {"queue": "maintenance"}},
+                 "recipeai.finish_crawls": {"queue": "maintenance"},
+                 "recipeai.ai.*": {"queue": settings.ai_queue}},
     # Acknowledge a job only after it finishes: if the worker is killed mid-job, RabbitMQ redelivers it.
     task_acks_late=True,
     task_reject_on_worker_lost=True,

@@ -54,6 +54,20 @@ class Settings:
     viewer_username: str = field(default_factory=lambda: _env("VIEWER_USERNAME", "viewer"))
     viewer_password: str = field(default_factory=lambda: _env("VIEWER_PASSWORD", ""))
 
+    # Phase 2 models (scraper/ai): local models served by Ollama on the host; "fake" for tests
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "ollama"))
+    ollama_url: str = field(default_factory=lambda: _env("OLLAMA_URL", "http://localhost:11434"))
+    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "qwen2.5:7b-instruct"))
+    llm_num_ctx: int = field(default_factory=lambda: int(_env("LLM_NUM_CTX", "8192")))
+    llm_timeout_s: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_S", "180")))
+    embed_model: str = field(default_factory=lambda: _env("EMBED_MODEL", "bge-m3"))
+    embed_dim: int = field(default_factory=lambda: int(_env("EMBED_DIM", "1024")))
+    # Prices in US dollars per million tokens, for the cost report (local models: 0)
+    llm_price_in_per_mtok: float = field(default_factory=lambda: float(_env("LLM_PRICE_IN_PER_MTOK", "0")))
+    llm_price_out_per_mtok: float = field(default_factory=lambda: float(_env("LLM_PRICE_OUT_PER_MTOK", "0")))
+    embed_price_per_mtok: float = field(default_factory=lambda: float(_env("EMBED_PRICE_PER_MTOK", "0")))
+    ai_queue: str = field(default_factory=lambda: _env("AI_QUEUE", "ai"))
+
     @property
     def user_agent(self) -> str:
         """Descriptive User-Agent with a contact address, as the assignment's compliance rules require."""

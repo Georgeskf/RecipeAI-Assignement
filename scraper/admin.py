@@ -6,6 +6,8 @@
     python -m scraper.admin dlq retry ID
     python -m scraper.admin workers
     python -m scraper.admin user add --username alice --role viewer     (asks for the password)
+    python -m scraper.admin models check   Phase 2: Ollama, models and a job on an ai-worker all work
+    python -m scraper.admin models usage   Phase 2: model calls, tokens, time and cost so far
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import getpass
 import json
 import sys
 import time
+import uuid
 
 from . import control
 from .auth import ROLES, UserStore
@@ -29,6 +32,73 @@ def _status(store: CrawlStore, crawl_id: str) -> dict:
     seconds = end - crawl.created_at.timestamp()
     return {"crawl_id": crawl.id, "site": crawl.site_id, "mode": crawl.mode, "status": crawl.status,
             "seconds": round(seconds, 1), "urls": store.progress(crawl_id)}
+
+
+def models_check(timeout_s: float = 300) -> int:
+    """Check every link of the chain: settings, Ollama, installed models, queue, ai-worker, cache."""
+    import redis
+
+    from .ai import ModelError, get_embedding_model
+    from .ai.factory import ollama_client
+    from .settings import get_settings
+    from .worker.ai_tasks import CHECK_RESULT_KEY, ai_check
+
+    s = get_settings()
+    print(f"provider {s.llm_provider} at {s.ollama_url}: chat {s.llm_model}, embeddings {s.embed_model} "
+          f"({s.embed_dim} dims)")
+    if s.llm_provider == "ollama":
+        try:
+            installed = ollama_client(s.ollama_url, s.llm_timeout_s).models()
+        except ModelError as exc:
+            print(f"FAIL  {exc}")
+            print("      Is Ollama running on this computer? (menu bar icon, or `ollama serve`)")
+            return 1
+        print(f"ok    Ollama reachable, {len(installed)} models installed")
+        names = set(installed) | {n.removesuffix(":latest") for n in installed}
+        for model in (s.llm_model, s.embed_model):
+            if model not in names:
+                print(f"FAIL  model {model} is not installed: run `ollama pull {model}` on the host")
+                return 1
+        print("ok    both models installed")
+        try:
+            got = len(get_embedding_model(s).embed(["test"]).vectors[0])
+        except ModelError as exc:
+            print(f"FAIL  {exc}")
+            return 1
+        print(f"ok    {s.embed_model} returns {got}-dimensional vectors")
+
+    check_id = uuid.uuid4().hex[:12]
+    ai_check.apply_async(args=[check_id])
+    print(f"...   job {check_id} sent to queue '{s.ai_queue}', waiting for an ai-worker", flush=True)
+    r, deadline = redis.Redis.from_url(s.redis_url), time.time() + timeout_s
+    while time.time() < deadline:
+        raw = r.get(CHECK_RESULT_KEY.format(check_id))
+        if raw:
+            result = json.loads(raw)
+            if "error" in result:
+                print(f"FAIL  the ai-worker got: {result['error']}")
+                return 1
+            source = "from the cache" if result["cached"] else "model called"
+            print(f"ok    ran on {result['worker']} in {result['seconds']} s ({source}): "
+                  f"{json.dumps(result['answer'])}")
+            return 0
+        time.sleep(1)
+    print("FAIL  no answer: is an ai-worker running? (docker compose ps ai-worker)")
+    return 1
+
+
+def models_usage() -> None:
+    from .ai.cache import ModelCache
+
+    rows = ModelCache().usage()
+    print(f"{'kind':<6} {'model':<24} {'calls':>7} {'tokens in':>10} {'tokens out':>10} "
+          f"{'seconds':>9} {'cost $':>8}")
+    for u in rows:
+        print(f"{u.kind:<6} {u.model:<24} {u.calls:>7} {u.input_tokens:>10} {u.output_tokens:>10} "
+              f"{u.seconds:>9.1f} {u.cost_usd:>8.2f}")
+    total = sum(u.cost_usd for u in rows)
+    calls, seconds = sum(u.calls for u in rows), sum(u.seconds for u in rows)
+    print(f"total cost: ${total:.2f} ({calls} calls, {seconds:.0f} s of model time)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,7 +120,16 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("--username", required=True)
     add.add_argument("--role", choices=ROLES, required=True)
     add.add_argument("--password", help="default: asked without showing it")
+    models = sub.add_parser("models", help="Phase 2 models").add_subparsers(dest="action", required=True)
+    models.add_parser("check")
+    models.add_parser("usage")
     args = parser.parse_args(argv)
+
+    if args.cmd == "models":
+        if args.action == "check":
+            return models_check()
+        models_usage()
+        return 0
 
     if args.cmd == "user":
         UserStore().save(args.username, args.password or getpass.getpass("password: "), args.role)

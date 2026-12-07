@@ -1,0 +1,5 @@
+Read the text below and answer with a JSON object only, in this form:
+{{"dish": "<the dish the text is about>", "ingredients": ["<ingredient>", "..."]}}
+
+Text:
+{text}
