@@ -121,3 +121,53 @@ def test_the_job_indexes_and_is_idempotent(db_engine, embedder, monkeypatch):
     assert first["embedded"] == len(vectors(db_engine, doc)) and set(first["chunked"]) == {"sections", "windows"}
     assert ai_tasks.index_document.run(doc)["embedded"] == 0              # redelivered: nothing new
     assert ai_tasks.index_document.run(999_999)["embedded"] == 0          # unknown document
+
+
+# --------------------------------------------------------------------------- vector search
+
+
+def search(engine, embedder, text, **kw):
+    from scraper.rag.vector import vector_search
+    return vector_search(embedder.vector(text), model="fake-embed", engine=engine, **kw)
+
+
+def chunk_texts(engine, document_id, scheme="sections"):
+    from scraper.rag.chunking import embedding_text
+    return [embedding_text(r.heading_path, r.text) for r in ChunkStore(engine).for_document(document_id, scheme)]
+
+
+def test_the_closest_chunk_comes_first(db_engine, embedder):
+    doc = new_version(db_engine, blocks())
+    run(db_engine, doc, embedder)
+    target = chunk_texts(db_engine, doc)[-1]
+    hits = search(db_engine, embedder, target, k=10)
+    assert hits[0].score == pytest.approx(1.0, abs=1e-4) and hits[0].document_id == doc
+    assert "\n".join([" > ".join(hits[0].heading_path), hits[0].text]) == target
+    scores = [h.score for h in hits]
+    assert len(hits) > 1 and scores == sorted(scores, reverse=True)
+    assert {h.scheme for h in hits} == {"sections"}
+
+
+def test_old_versions_and_removed_pages_are_never_returned(db_engine, embedder):
+    old = new_version(db_engine, blocks())
+    run(db_engine, old, embedder)
+    unchanged = chunk_texts(db_engine, old)[0]                 # also in the new version
+    new = new_version(db_engine, blocks(method="Blend everything with ice water."))
+    run(db_engine, new, embedder)
+    hits = search(db_engine, embedder, unchanged, k=50)
+    assert hits and {h.document_id for h in hits} == {new}    # same text, but only the current version
+
+    with session_scope(db_engine) as s:
+        s.query(Page).update({Page.status: "removed"})
+    assert search(db_engine, embedder, unchanged, k=50) == []
+
+
+def test_site_filter_and_other_models_vectors(db_engine, embedder):
+    wiki = new_version(db_engine, blocks())
+    fresh = new_version(db_engine, blocks(), site="eatfresh", url="https://eatfresh.org/recipe/hummus/")
+    run(db_engine, wiki, embedder)
+    run(db_engine, fresh, embedder)
+    text = chunk_texts(db_engine, fresh)[0]
+    assert {h.site_id for h in search(db_engine, embedder, text, k=50, sites=["eatfresh"])} == {"eatfresh"}
+    from scraper.rag.vector import vector_search
+    assert vector_search(embedder.vector(text), model="other", engine=db_engine) == []

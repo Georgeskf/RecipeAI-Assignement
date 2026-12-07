@@ -11,6 +11,8 @@
     python -m scraper.admin rag chunk [--site S]   Phase 2: queue chunking of every current document
     python -m scraper.admin rag index [--site S]   Phase 2: queue chunking + embedding of what is missing
     python -m scraper.admin rag stats              Phase 2: chunks and vectors per site and scheme
+    python -m scraper.admin rag search "question" [--site S] [--scheme windows] [-k 5]
+                                                   Phase 2: the closest chunks by meaning (vector search)
 """
 
 from __future__ import annotations
@@ -136,6 +138,24 @@ def rag_stats() -> None:
               f"{r.avg_tokens:>10} {r.max_tokens:>10}")
 
 
+def rag_search(question: str, site: str | None, scheme: str, k: int) -> None:
+    from .ai import get_embedding_model
+    from .ai.cache import ModelCache
+    from .rag.vector import vector_search
+    from .settings import get_settings
+
+    embedder = get_embedding_model(get_settings())
+    vector = ModelCache().embed(embedder, [question], kind="query")[0]
+    hits = vector_search(vector, model=embedder.name, scheme=scheme, sites=[site] if site else None, k=k)
+    for rank, h in enumerate(hits, 1):
+        print(f"{rank}. {h.score:.3f}  {h.site_id}  {' > '.join(h.heading_path)}  (v{h.version})")
+        print(f"   {h.url}")
+        snippet = " ".join(h.text.split())
+        print(f"   {snippet[:200]}{'...' if len(snippet) > 200 else ''}")
+    if not hits:
+        print("no embedded chunks yet: run rag index first")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scraper.admin")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -162,11 +182,17 @@ def main(argv: list[str] | None = None) -> int:
     rag.add_parser("chunk").add_argument("--site")
     rag.add_parser("index").add_argument("--site")
     rag.add_parser("stats")
+    search = rag.add_parser("search")
+    search.add_argument("question")
+    search.add_argument("--site")
+    search.add_argument("--scheme", default="sections", choices=["sections", "windows"])
+    search.add_argument("-k", type=int, default=5)
     args = parser.parse_args(argv)
 
     if args.cmd == "rag":
         {"chunk": lambda: rag_chunk(args.site), "index": lambda: rag_index(args.site),
-         "stats": rag_stats}[args.action]()
+         "stats": rag_stats,
+         "search": lambda: rag_search(args.question, args.site, args.scheme, args.k)}[args.action]()
         return 0
 
     if args.cmd == "models":
