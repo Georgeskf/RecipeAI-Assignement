@@ -29,7 +29,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 |---|---|
 | 1. Setup: pgvector, one interface for all model calls, model job queue, cache, cost tracking | ✅ done |
 | 2. Chunking (two schemes, chunk job, `GET /documents/{id}/chunks`) | ✅ done |
-| 3. Embeddings and re-indexing | planned |
+| 3. Embeddings, vector store and re-indexing (`rag index`, `rag search`) | ✅ done |
 | 4. Hybrid search (keyword + vector) | planned |
 | 5. Cited answers (`POST /ask`) | planned |
 | 6. Evaluation (30 questions) | planned |
@@ -423,11 +423,11 @@ Rules in both schemes:
 - Chunks belong to one document *version*: search will only use the chunks of each page's current version,
   so the old version's chunks stop being retrieved when a page changes.
 
-Chunking runs as a job on the ai-workers (`recipeai.ai.chunk_document`), is idempotent, and covers the sites in
-`RAG_SITES` (not the test sites):
+Chunking runs as a job on the ai-workers, is idempotent, and covers the sites in `RAG_SITES` (not the test
+sites). Since Task 3 it is part of the index job (`rag index`, next section); `rag chunk` only chunks:
 
 ```bash
-docker compose exec api python -m scraper.admin rag chunk     # queue every current document
+docker compose exec api python -m scraper.admin rag index     # chunk + embed every current document
 docker compose exec api python -m scraper.admin rag stats
 ```
 
@@ -442,6 +442,76 @@ See a document's chunks: `GET /api/documents/{id}/chunks?scheme=sections` (or in
 
 **Phase 1 gaps:** none blocked Phase 2. Text is already stored as ordered blocks (headings, paragraphs,
 lists, tables) per document version, which is what structure-aware chunking needs.
+
+## Phase 2: embeddings and re-indexing (Task 3)
+
+**Vector store: pgvector in the same PostgreSQL.** Every chunk row gets its vector (`chunks.embedding`,
+`vector(1024)`, from `bge-m3`) and an HNSW index for cosine distance.
+
+| | pgvector (chosen) | Qdrant (alternative) |
+|---|---|---|
+| Where the vectors live | next to the chunks, documents, versions and the full-text index | a second database, kept in sync by our code |
+| Version filter ("current version of active pages only") | one SQL join, always exact | copy the version and page status into every point, update them on each re-crawl |
+| Hybrid search (Task 4) | keyword and vector scores in one SQL query | keyword search stays in PostgreSQL: two queries, merged in Python |
+| Consistency | chunk and vector written in one transaction | can drift if a write to one side fails |
+| Speed | HNSW, ~3 ms per query in the database on 16k chunks | faster on many millions of vectors, quantization, sharding |
+| Operations | nothing new (extension already in the image) | one more container, its own backups |
+
+At this size (16k chunks, and far below a million at 10x) one store is simpler and exact; Qdrant would be the
+choice for many millions of vectors.
+
+**Index job** (`recipeai.ai.index_document`, on the ai-workers, `scraper/rag/indexing.py`): chunk the
+version if needed, then embed the chunks that have no vector yet, 32 per request, through the model cache.
+Each step is idempotent: a redelivered or retried job only finishes what is missing.
+
+- **Cache by content hash:** the same text is never embedded twice: on a new version of a page, unchanged
+  sections come from the cache and only the changed ones go to the model.
+- **Retries and dead-letter queue (Phase 1, reused):** a retryable model error (Ollama stopped, busy,
+  timeout) is retried with exponential backoff and jitter; after 4 retries, or an error a retry cannot fix,
+  the job goes to the same dead-letter queue as failed crawl URLs, with the document version
+  (`job = index`). The admin sends it back with `dlq retry ID`, `POST /dlq/{id}/retry` or the dashboard.
+- **Model change:** a chunk whose vector comes from another embedding model counts as not embedded, so
+  `rag index` re-embeds everything after `EMBED_MODEL` changes (same dimension; another size needs a new
+  column).
+
+**Re-indexing on change:** when a crawl stores a **new or changed version** of a page of a site in
+`RAG_SITES`, the crawl job queues an index job for that version only. Nothing else is re-embedded. The old
+version's chunks stay in the table (history, like the old document versions), but search joins on
+`pages.current_document_id` and `status = 'active'`, so they are never retrieved; a removed page disappears
+from the results the same way. If a worker dies between saving the version and queuing the job, `rag index`
+finds the version without vectors and queues it.
+
+```bash
+docker compose exec api python -m scraper.admin rag index                       # what is missing
+docker compose exec api python -m scraper.admin rag stats                       # "embedded" column
+docker compose exec api python -m scraper.admin rag search "how much tahini in hummus" [--site S] [--scheme windows]
+docker compose exec api python -m scraper.admin models usage                    # embedding calls, time, $0
+```
+
+**Results on the crawled data** (Mac M5, 24 GB, Ollama on the host, 1 ai-worker with 2 processes):
+
+| | |
+|---|---|
+| Documents indexed | 1,204 (Wikibooks 525, EatFresh 557, RecipeRadar 120, editable 2) |
+| Chunks with a vector | 16,121 of 16,121 (`sections` 6,961 + `windows` 9,160) |
+| Full first indexing | about 4 minutes (66 chunks/s), no errors, no retries |
+| Texts really sent to `bge-m3` | 12,054 (1.45 M tokens, 393 s of model time); the other ~4,000 chunks came from the cache (the same text in both schemes, or on several pages) |
+| Cost | $0 (local model) |
+| Vector search | ~3 ms per query in PostgreSQL (HNSW) |
+
+**Re-indexing, live** (the editable demo site): `3 tablespoons tahini` changed to `5 tablespoons tahini
+(extra creamy)` in `hummus.html`, then an incremental crawl of `editable`:
+
+```
+crawl:     hummus -> changed, version 5 stored, index job queued for that version only
+ai-worker: document 1994 indexed: {'sections': 2, 'windows': 3} new chunks, 5 vectors (2 from the model, 3 from the cache)
+rag search "how much tahini in hummus" --site editable
+  1. 0.647  editable  Hummus  (v5)
+     ... - 5 tablespoons tahini (extra creamy) - 1 lemon, juiced ...
+```
+
+Only the 2 chunks whose text changed were embedded; version 4's chunks are still stored but no longer
+returned. Putting the file back made version 6: `5 vectors (0 from the model, 5 from the cache)`.
 
 ## Configuration
 
@@ -516,7 +586,7 @@ scraper/state.py          per-page state in Redis (single-process debug command 
 scraper/crawler.py        the pipeline for one URL, and retries
 scraper/crawl.py          single-process crawl command (debugging)
 scraper/db/               PostgreSQL tables and setup
-scraper/jobs.py           idempotent crawl bookkeeping and the dead-letter queue
+scraper/jobs.py           idempotent crawl bookkeeping and the dead-letter queue (crawl and model jobs)
 scraper/storage.py        pages, fetches, raw HTML, document versions, tables, links (PostgreSQL)
 scraper/schema.py         document schema (Pydantic)
 scraper/extract.py        site-specific fields with selectors
@@ -532,7 +602,8 @@ scraper/api/              FastAPI app: main.py, deps.py (login + roles), schemas
 ui/                       web UI (React + TypeScript + Vite): src/pages (Login, Dashboard, Search, Documents,
                           DocumentPage), src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
-scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks in PostgreSQL)
+scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks and vectors in
+                          PostgreSQL), indexing.py (chunk + embed one version), vector.py (vector search)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
 tests/                    unit tests and saved HTML / robots.txt fixtures
