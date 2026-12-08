@@ -73,6 +73,9 @@ class Settings:
     # How long a search request waits for an ai-worker to embed the question (the first call may load the
     # model into memory). A question asked before is answered from the cache without waiting.
     query_embed_timeout_s: float = field(default_factory=lambda: float(_env("QUERY_EMBED_TIMEOUT_S", "20")))
+    # Answers (Task 5): chunks given to the LLM, and how long POST /ask waits before answering 202
+    ask_k: int = field(default_factory=lambda: int(_env("ASK_K", "6")))
+    ask_wait_s: float = field(default_factory=lambda: float(_env("ASK_WAIT_S", "60")))
 
     @property
     def user_agent(self) -> str:

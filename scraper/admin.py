@@ -13,6 +13,8 @@
     python -m scraper.admin rag stats              Phase 2: chunks and vectors per site and scheme
     python -m scraper.admin rag search "question" [--site S] [--scheme windows] [--mode keyword|vector] [-k 5]
                                                    Phase 2: the best chunks (hybrid search, like the API)
+    python -m scraper.admin rag ask "question" [--site S] [-k 6]
+                                                   Phase 2: an answer with cited sources (ai-worker job)
 """
 
 from __future__ import annotations
@@ -154,6 +156,30 @@ def rag_search(question: str, site: str | None, scheme: str, mode: str, k: int) 
         print("nothing found (for vector search, run rag index first)")
 
 
+def rag_ask(question: str, site: str | None, k: int | None, timeout_s: float = 300) -> int:
+    from .api.routes.ask import publish, wait_for_answer
+    from .rag.asks import AskStore
+    from .settings import get_settings
+
+    store = AskStore()
+    ask_id = store.create(question, site=site, k=k or get_settings().ask_k, username="admin-cli")
+    publish(ask_id)
+    print(f"question {ask_id} queued for an ai-worker...")
+    wait_for_answer(ask_id, timeout_s)
+    a = store.get(ask_id)
+    if a.status != "done":
+        print(f"not answered yet ({a.status}{': ' + a.error if a.error else ''}); "
+              f"see GET /api/ask/{ask_id}")
+        return 1
+    print(f"\n{a.answer}\n")
+    for c in a.citations:
+        print(f"[{c['n']}] {' > '.join(c['heading_path'])} (v{c['version']})\n    {c['url']}")
+    extra = f", {a.dropped_citations} citation(s) dropped" if a.dropped_citations else ""
+    print(f"\n{'refused' if a.refused else 'answered'} in {a.seconds:.1f} s by {a.model}"
+          f"{' (from the cache)' if a.cached else ''}, {a.input_tokens}+{a.output_tokens} tokens{extra}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scraper.admin")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -186,8 +212,14 @@ def main(argv: list[str] | None = None) -> int:
     search.add_argument("--scheme", default="sections", choices=["sections", "windows"])
     search.add_argument("--mode", default="hybrid", choices=["hybrid", "keyword", "vector"])
     search.add_argument("-k", type=int, default=5)
+    ask = rag.add_parser("ask")
+    ask.add_argument("question")
+    ask.add_argument("--site")
+    ask.add_argument("-k", type=int)
     args = parser.parse_args(argv)
 
+    if args.cmd == "rag" and args.action == "ask":
+        return rag_ask(args.question, args.site, args.k)
     if args.cmd == "rag":
         {"chunk": lambda: rag_chunk(args.site), "index": lambda: rag_index(args.site),
          "stats": rag_stats,

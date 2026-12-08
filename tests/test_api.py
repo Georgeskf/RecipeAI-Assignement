@@ -141,7 +141,8 @@ def test_wrong_credentials_are_refused(api, username, password):
 
 
 @pytest.mark.parametrize("path", ["/documents", "/search?q=hummus", "/crawls/c1", "/pages/1/raw", "/stats",
-                                  "/sites", "/dlq", "/documents/1/chunks", "/search/hybrid?q=hummus"])
+                                  "/sites", "/dlq", "/documents/1/chunks", "/search/hybrid?q=hummus",
+                                  "/ask/abc"])
 def test_every_endpoint_except_health_needs_a_token(api, path):
     assert api.get(path).status_code == 401
     assert api.get(path, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
@@ -319,6 +320,63 @@ def test_hybrid_search_without_an_ai_worker_is_503(api, monkeypatch):
     assert api.get("/search/hybrid?q=hummus&mode=keyword", headers=api.viewer).status_code == 200   # no vector
 
 
+# ------------------------------------------------------------------ questions (Phase 2)
+
+@pytest.fixture
+def answering(api, db_engine, monkeypatch):
+    """Index the seed pages with fake models; `publish` answers at once, like an ai-worker would."""
+    import json
+
+    from scraper.ai.cache import ModelCache
+    from scraper.ai.fake import FakeChat, FakeEmbeddings
+    from scraper.db.models import EMBED_DIM
+    from scraper.rag.asks import AskStore, run_ask
+    from scraper.rag.indexing import index_document
+    from scraper.rag.store import ChunkStore
+
+    embedder = FakeEmbeddings(dim=EMBED_DIM)
+    chat = FakeChat(lambda prompt: json.dumps(
+        {"answer": "Hummus is a dip of chickpeas [1]. Some versions add herbs [9].", "refused": False}))
+    for name in ("hummus_v2", "falafel", "pesto"):
+        index_document(api.ids[name], store=ChunkStore(db_engine), cache=ModelCache(db_engine),
+                       embedder=embedder)
+    answered = []
+
+    def publish(ask_id):
+        answered.append(ask_id)
+        run_ask(ask_id, store=AskStore(db_engine), cache=ModelCache(db_engine), chat=chat, embedder=embedder)
+    monkeypatch.setattr("scraper.api.routes.ask.publish", publish)
+    monkeypatch.setattr("scraper.api.routes.ask.wait_for_answer", lambda ask_id, seconds: None)
+    return answered
+
+
+def test_ask_returns_a_cited_answer(api, answering):
+    r = api.post("/ask", json={"question": "What is hummus?", "k": 3}, headers=api.viewer)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "done" and body["refused"] is False and body["k"] == 3
+    assert body["answer"] == "Hummus is a dip of chickpeas [1]. Some versions add herbs."   # [9] removed
+    assert body["dropped_citations"] == 1 and len(body["citations"]) == 1 and len(body["sources"]) == 3
+    assert body["citations"][0]["n"] == 1 and body["citations"][0]["url"].startswith("https://")
+    assert api.get(f"/ask/{body['id']}", headers=api.viewer).json()["answer"] == body["answer"]
+
+
+def test_ask_without_a_worker_replies_202_and_can_be_polled(api, monkeypatch):
+    monkeypatch.setattr("scraper.api.routes.ask.publish", lambda ask_id: None)   # nobody answers
+    r = api.post("/ask?wait=0", json={"question": "What is hummus?", "site": "wikibooks"}, headers=api.viewer)
+    assert r.status_code == 202 and r.json()["status"] == "queued" and r.json()["site"] == "wikibooks"
+    assert api.get(f"/ask/{r.json()['id']}", headers=api.viewer).json()["status"] == "queued"
+    assert api.get("/ask/nope", headers=api.viewer).status_code == 404
+
+
+def test_ask_rejects_graph_mode_for_now_and_bad_input(api):
+    assert api.post("/ask", json={"question": "What is hummus?", "mode": "graph"},
+                    headers=api.viewer).status_code == 501
+    assert api.post("/ask", json={"question": ""}, headers=api.viewer).status_code == 422
+    assert api.post("/ask", json={"question": "What is hummus?", "k": 99}, headers=api.viewer).status_code == 422
+    assert api.post("/ask", json={"question": "What is hummus?"}).status_code == 401
+
+
 def test_search_title_matches_rank_first(api):
     r = api.get("/search?q=hummus", headers=api.viewer).json()
     assert r["items"][0]["title"] == "Hummus"
@@ -415,7 +473,7 @@ def test_openapi_documents_roles(api):
     spec = api.get("/openapi.json").json()
     assert {"/crawls", "/crawls/{crawl_id}", "/pages/{page_id}/raw", "/documents", "/documents/{document_id}",
             "/documents/{document_id}/versions", "/search", "/dlq", "/dlq/{dead_letter_id}/retry",
-            "/health", "/search/hybrid"} <= set(spec["paths"])
+            "/health", "/search/hybrid", "/ask", "/ask/{ask_id}"} <= set(spec["paths"])
     assert "OAuth2PasswordBearer" in spec["components"]["securitySchemes"]
     assert "security" not in spec["paths"]["/health"]["get"]
     assert "security" in spec["paths"]["/documents"]["get"]

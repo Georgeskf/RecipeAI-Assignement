@@ -265,13 +265,71 @@ class HybridResults(BaseModel):
     items: list[HybridHit]
 
 
+# ------------------------------------------------------------------ questions (Phase 2)
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=3, max_length=500, examples=["How much tahini goes in hummus?"])
+    mode: Literal["rag", "graph"] = Field("rag", description="rag: chunks from hybrid search; graph: Task 10")
+    site: str | None = Field(None, description="only sources from this site")
+    scheme: Literal["sections", "windows"] = "sections"
+    k: int | None = Field(None, ge=1, le=20, description="chunks given to the LLM (default ASK_K)")
+
+
+class Citation(BaseModel):
+    n: int = Field(description="the number used in the answer text, e.g. [1]")
+    chunk_id: int
+    document_id: int
+    url: str
+    version: int
+    heading_path: list[str]
+    source_url: str | None
+    excerpt: str
+
+
+class Source(BaseModel):
+    n: int
+    chunk_id: int
+    document_id: int
+    url: str
+    version: int
+    heading_path: list[str]
+    score: float
+    keyword_rank: int | None
+    vector_rank: int | None
+
+
+class AskOut(BaseModel):
+    id: str
+    status: Literal["queued", "running", "done", "failed"]
+    question: str
+    mode: str
+    site: str | None
+    scheme: str
+    k: int
+    answer: str | None = Field(None, description="with [n] markers pointing to the citations")
+    refused: bool | None = Field(None, description="true when the sources do not contain the answer")
+    citations: list[Citation] = []
+    sources: list[Source] = Field([], description="every chunk given to the LLM, with its search ranks")
+    dropped_citations: int = Field(0, description="[n] markers removed: they pointed to no retrieved source")
+    model: str | None = None
+    prompt_version: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    seconds: float = Field(0.0, description="LLM time")
+    cached: bool = False
+    error: str | None = None
+    created_at: datetime
+    finished_at: datetime | None = None
+
+
 # ------------------------------------------------------------------ dead-letter queue and system
 
 class DeadLetter(BaseModel):
     id: int
-    job: Literal["crawl", "index"] = "crawl"       # index: a Phase 2 model job (chunk + embed a version)
+    job: Literal["crawl", "index", "answer"] = "crawl"   # Phase 2 model jobs: index a version, answer
     crawl_id: str | None                          # crawl jobs
-    document_id: int | None = None                # model jobs: the document version
+    document_id: int | None = None                # index jobs: the document version
+    ask_id: str | None = None                     # answer jobs: the question
     site: str
     url: str
     depth: int
@@ -293,7 +351,7 @@ class DeadLetterList(BaseModel):
 class Retried(BaseModel):
     id: int
     status: Literal["retried"]
-    job: Literal["crawl", "index"] = "crawl"
+    job: Literal["crawl", "index", "answer"] = "crawl"
     crawl_id: str | None
     url: str
 

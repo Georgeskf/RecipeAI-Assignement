@@ -9,11 +9,14 @@
     recipeai.ai.embed_query     embed a search question (Task 4). The API waits for the answer on a Redis
                                 list (scraper/rag/query.py); no retry: the person searching is waiting, so an
                                 error is reported at once, and a message older than the wait expires unread.
+    recipeai.ai.answer          answer one stored question with cited sources (Task 5, scraper/rag/asks.py),
+                                then push "done" to the Redis list ai:ask:{id} that POST /ask waits on.
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
 and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
 in a way a retry cannot fix) goes to the same dead-letter queue as the crawl jobs, where an admin can send
-it back (`dlq retry ID`, the API or the dashboard). Later tasks add the graph-extraction jobs here.
+it back (`dlq retry ID`, the API or the dashboard). Answer jobs work the same way. Later tasks add the
+graph-extraction jobs here.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
 from ..jobs import CrawlStore
 from ..rag import indexing
+from ..rag.asks import AskStore, run_ask
 from ..rag.store import ChunkStore
 from ..settings import get_settings
 from .celery_app import app
@@ -135,3 +139,44 @@ def embed_query(request_id: str, text: str) -> None:
     r, key = _redis(), QUERY_RESULT_KEY.format(request_id)
     r.rpush(key, json.dumps(result))
     r.expire(key, QUERY_RESULT_TTL_S)
+
+
+ASK_DONE_KEY = "ai:ask:{}"
+ASK_DONE_TTL_S = 600
+
+
+def notify_answered(ask_id: str) -> None:
+    """Wake up the API request waiting for this answer (if it still waits)."""
+    r, key = _redis(), ASK_DONE_KEY.format(ask_id)
+    r.rpush(key, "done")
+    r.expire(key, ASK_DONE_TTL_S)
+
+
+@app.task(bind=True, name="recipeai.ai.answer", acks_late=True, reject_on_worker_lost=True, max_retries=None)
+def answer(self, ask_id: str) -> dict:
+    """Idempotent: a question already answered is not answered again."""
+    s, store = get_settings(), AskStore()
+    try:
+        result = run_ask(ask_id, store=store, cache=ModelCache(), chat=get_chat_model(s),
+                         embedder=get_embedding_model(s))
+    except ModelError as exc:
+        if exc.retryable and self.request.retries < MAX_RETRIES:
+            retry_model_error(self, exc)
+        store.failed(ask_id, str(exc))
+        CrawlStore().answer_job_failed(ask_id, str(exc), attempts=self.request.retries + 1,
+                                       http_status=exc.status)
+        log.error("ask %s failed after %d attempts, sent to the dead-letter queue: %s",
+                  ask_id, self.request.retries + 1, exc)
+        notify_answered(ask_id)
+        return {"ask_id": ask_id, "dead_letter": str(exc)}
+    notify_answered(ask_id)
+    if result is None:
+        return {"ask_id": ask_id, "skipped": "unknown or already answered"}
+    log.info("ask %s answered in %.1f s (%s, %d citations, %d dropped)", ask_id, result.seconds,
+             "refused" if result.refused else "answered", len(result.citations), result.dropped_citations)
+    return {"ask_id": ask_id, "refused": result.refused, "citations": len(result.citations)}
+
+
+def publish_answer_jobs(ask_ids: list[str]) -> None:
+    for ask_id in ask_ids:
+        answer.apply_async(args=[ask_id])

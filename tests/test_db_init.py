@@ -60,6 +60,16 @@ def test_upgrade_adds_keyword_search_to_chunks(db_engine):
     assert "search_vector" in columns and "ix_chunks_search" in indexes
 
 
+def test_upgrade_lets_answer_jobs_into_the_dead_letter_queue(db_engine):
+    with db_engine.begin() as conn:      # dead_letters as it was in Task 4
+        conn.execute(text("DROP INDEX uq_dead_letter_ask"))
+        conn.execute(text("ALTER TABLE dead_letters DROP COLUMN ask_id"))
+    init.upgrade(db_engine)
+    init.upgrade(db_engine)
+    assert "ask_id" in {c["name"] for c in inspect(db_engine).get_columns("dead_letters")}
+    assert "uq_dead_letter_ask" in {i["name"] for i in inspect(db_engine).get_indexes("dead_letters")}
+
+
 def test_pgvector_extension_is_enabled(db_engine):
     init.create_extensions(db_engine)
     init.create_extensions(db_engine)    # safe to run at every start

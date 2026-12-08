@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..logging_setup import setup_logging
-from .routes import auth, crawls, dlq, documents, pages, search, system
+from .routes import ask, auth, crawls, dlq, documents, pages, search, system
 
 setup_logging()
 
@@ -26,7 +26,10 @@ TAGS = [
     {"name": "auth", "description": "Log in and get a bearer token."},
     {"name": "crawls", "description": "Start crawls (admin) and follow their progress (viewer)."},
     {"name": "documents", "description": "Cleaned documents and their version history (viewer)."},
-    {"name": "search", "description": "Keyword search with a full-text index (viewer)."},
+    {"name": "search", "description": "Keyword search with a full-text index; hybrid search for questions "
+                                      "(viewer)."},
+    {"name": "questions", "description": "Phase 2: answers with cited sources, made by the ai-workers "
+                                         "(viewer)."},
     {"name": "pages", "description": "Raw HTML and fetch details (viewer)."},
     {"name": "dead-letter queue", "description": "Failed jobs and retrying them (admin)."},
     {"name": "system", "description": "Health (public), sites and dashboard numbers (viewer)."},
@@ -58,5 +61,5 @@ app = FastAPI(
 )
 app.add_middleware(PrefixMiddleware)
 
-for module in (auth, crawls, documents, search, pages, dlq, system):
+for module in (auth, crawls, documents, search, ask, pages, dlq, system):
     app.include_router(module.router)

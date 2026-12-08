@@ -73,13 +73,14 @@ def rrf(keyword: list[Hit], vector: list[Hit], k: int = RRF_K) -> list[HybridHit
 
 def hybrid_search(q: str, *, mode: Mode = "hybrid", scheme: str = "sections", sites: list[str] | None = None,
                   k: int = 10, engine: Engine | None = None,
-                  vector_of: Callable[[str], list[float]] = query_vector) -> list[HybridHit]:
+                  vector_of: Callable[[str], list[float]] = query_vector,
+                  model: str | None = None) -> list[HybridHit]:
     """`mode` keyword or vector uses one list only (for comparisons); the result has the same shape."""
     keyword = (keyword_search(q, scheme=scheme, sites=sites, k=CANDIDATES, engine=engine)
                if mode != "vector" else [])
     vector = []
     if mode != "keyword":
-        model = get_embedding_model(get_settings()).name
+        model = model or get_embedding_model(get_settings()).name
         vector = vector_search(vector_of(q), model=model, scheme=scheme, sites=sites, k=CANDIDATES,
                                engine=engine)
     return rrf(keyword, vector)[:k]

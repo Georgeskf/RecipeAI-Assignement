@@ -261,7 +261,7 @@ function DeadLetters({ onRetried }: { onRetried: () => void }) {
           <tbody>
             {dlq.data.items.map((d) => (
               <tr key={d.id}>
-                <td>{d.job === "index" ? `index (doc ${d.document_id})` : "crawl"}</td>
+                <td>{d.job === "index" ? `index (doc ${d.document_id})` : d.job}</td>
                 <td className="small url">{d.url}</td>
                 <td>{d.site}</td>
                 <td>{d.attempts}</td>

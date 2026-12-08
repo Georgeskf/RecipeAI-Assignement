@@ -46,12 +46,16 @@ Phase 2, Task 2:
 
 Phase 2, Task 3:
 
-  dead_letters        also holds the model jobs that failed after all their retries: job = 'index' and the
-                      document version, no crawl (crawl jobs keep job = 'crawl'). One entry per job and
-                      version (partial unique index uq_dead_letter_job).
+  dead_letters        also holds the model jobs that failed after all their retries: job = 'index' with the
+                      document version, or job = 'answer' with the question (Task 5); no crawl (crawl jobs
+                      keep job = 'crawl'). One entry per job and version / question (partial unique indexes).
   chunks.search_vector
                       full-text index of a chunk (Task 4): heading path (weight A) + text (weight B), GIN
                       index, computed by PostgreSQL. The keyword half of hybrid search.
+  asks                one row per question asked (Task 5): the answer, whether it was refused, its citations,
+                      the retrieved sources with their ranks, citations dropped because they pointed to no
+                      retrieved source, model, prompt version, tokens and time. Answered by an ai-worker job;
+                      the history feeds the UI and the evaluation.
   chunks.embedding    the chunk's vector (pgvector, EMBED_DIM dimensions) and the model that made it, with an
                       HNSW index for cosine distance. NULL until the ai-worker has embedded the chunk.
 """
@@ -146,12 +150,14 @@ class DeadLetter(Base):
         UniqueConstraint("crawl_id", "url_hash", name="uq_dead_letter"),
         Index("uq_dead_letter_job", "job", "document_id", unique=True,
               postgresql_where=sql("document_id IS NOT NULL")),
+        Index("uq_dead_letter_ask", "job", "ask_id", unique=True, postgresql_where=sql("ask_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    job: Mapped[str] = mapped_column(String(16), default="crawl", server_default="crawl")   # crawl | index
+    job: Mapped[str] = mapped_column(String(16), default="crawl", server_default="crawl")  # or index, answer
     crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="CASCADE"))   # crawl jobs
-    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))  # model
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))  # index
+    ask_id: Mapped[str | None] = mapped_column(ForeignKey("asks.id", ondelete="CASCADE"))  # answer
     site_id: Mapped[str] = mapped_column(String(64), index=True)
     url_hash: Mapped[str] = mapped_column(String(40))
     url: Mapped[str] = mapped_column(Text)
@@ -330,3 +336,30 @@ class ChunkRow(Base):
     embed_model: Mapped[str | None] = mapped_column(String(128))
     search_vector = mapped_column(TSVECTOR, Computed(CHUNK_SEARCH_SQL, persisted=True), deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AskRow(Base):
+    __tablename__ = "asks"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)            # uuid hex
+    question: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(16), default="rag")              # rag | graph (Task 10)
+    site_id: Mapped[str | None] = mapped_column(String(64))
+    scheme: Mapped[str] = mapped_column(String(32), default="sections")
+    k: Mapped[int] = mapped_column(Integer, default=6)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)  # queued..failed
+    answer: Mapped[str | None] = mapped_column(Text)
+    refused: Mapped[bool | None] = mapped_column(Boolean)
+    citations: Mapped[list | None] = mapped_column(JSONB)       # cited sources: URL, version, heading path
+    sources: Mapped[list | None] = mapped_column(JSONB)         # every retrieved chunk, with its ranks
+    dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str | None] = mapped_column(String(128))
+    prompt_version: Mapped[str | None] = mapped_column(String(80))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    username: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

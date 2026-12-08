@@ -1,6 +1,7 @@
 """Dead-letter queue (admin): jobs that failed after all their retries, and sending them back.
 
-Crawl jobs (a URL of a crawl) and, since Phase 2, model jobs (indexing one document version) share it."""
+Crawl jobs (a URL of a crawl) and, since Phase 2, model jobs (indexing one document version, answering one
+question) share it."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/dlq", tags=["dead-letter queue"], dependencies=[Depe
 
 def _out(d: DeadLetter) -> schemas.DeadLetter:
     return schemas.DeadLetter(id=d.id, job=d.job, crawl_id=d.crawl_id, document_id=d.document_id,
+                              ask_id=d.ask_id,
                               site=d.site_id, url=d.url, depth=d.depth,
                               mode=d.mode, last_error=d.last_error, error_kind=d.error_kind,
                               http_status=d.http_status, attempts=d.attempts, status=d.status,
@@ -33,7 +35,7 @@ def list_dead_letters(
     status_: Literal["failed", "retried", "all"] = Query("failed", alias="status"),
     site: str | None = None,
     crawl_id: str | None = None,
-    job: Literal["crawl", "index"] | None = None,
+    job: Literal["crawl", "index", "answer"] | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> schemas.DeadLetterList:
