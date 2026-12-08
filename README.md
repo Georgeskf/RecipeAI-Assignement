@@ -31,7 +31,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 2. Chunking (two schemes, chunk job, `GET /documents/{id}/chunks`) | ✅ done |
 | 3. Embeddings, vector store and re-indexing (`rag index`, `rag search`) | ✅ done |
 | 4. Hybrid search: keyword + vector with RRF (`GET /search/hybrid`) | ✅ done |
-| 5. Cited answers (`POST /ask`) | planned |
+| 5. Cited answers, refusals (`POST /ask`, `GET /ask/{id}`) | ✅ done |
 | 6. Evaluation (30 questions) | planned |
 | 7. Ontology | planned |
 | 8. Graph extraction | planned |
@@ -227,6 +227,7 @@ both. The docs only describe the API; every request still needs a token and the 
 | `GET /documents/{id}/versions` | viewer | Every version, with blocks added and removed compared with the previous one |
 | `GET /search?q=` | viewer | Full-text search with highlighted snippets; `site`, `page`, `page_size`, `include_removed` |
 | `GET /search/hybrid?q=` | viewer | Phase 2: chunks for a question, keyword + vector fused with RRF; `site`, `scheme`, `mode`, `k` |
+| `POST /ask`, `GET /ask/{id}` | viewer | Phase 2: an answer with cited sources, made by an ai-worker; 200 when ready within `wait` s, else 202 then GET |
 | `GET /dlq`, `POST /dlq/{id}/retry` | admin | Failed jobs (URL, last error, attempts); send one back to the queue |
 | `GET /sites`, `GET /stats` | viewer | Sites with page counts; queue length, workers, running crawls, failed jobs (for the dashboard) |
 | `GET /health` | public | Database, Redis and queue reachable; queue length; active workers |
@@ -572,6 +573,63 @@ phrases, which the evaluation (Task 6) measures over 30 questions.
 **Speed:** keyword 10–40 ms; vector 30–120 ms including the ai-worker round trip for a new question (about
 0.4 s for the first question after the model is loaded); hybrid 40–70 ms; a cached question 0.09 s through
 the API. **No ai-worker:** a new question gets 503 after 20 s, a question asked before still works.
+
+## Phase 2: answers with citations (Task 5)
+
+`POST /ask {"question": "...", "site": "wikibooks"}` answers from the crawled pages only, with a citation
+after every fact (`scraper/rag/answer.py`, prompt in `scraper/ai/prompts/answer.txt`):
+
+1. **Retrieve:** hybrid search (Task 4) gives the 6 best chunks (`ASK_K`) of the current versions. No chunk
+   found: refusal, without calling the LLM.
+2. **Prompt:** the chunks become numbered sources `[1]`..`[6]` with title, heading path and URL. The model
+   (`qwen2.5:7b-instruct`, temperature 0, JSON output) must use only them, write `[n]` after every fact,
+   list the numbers it used, combine several sources when the question needs it, and set `refused` when the
+   sources do not contain the answer.
+3. **Check the citations:** a `[n]` that points to no retrieved source is removed from the text and counted
+   (`dropped_citations`). An answer with no valid citation left is not trusted: it becomes a refusal ("The
+   sources do not contain the answer to this question."). A 7B model sometimes lists its sources but forgets
+   the `[n]` in the text (seen live: `"¾ cup (175 g) tahini"` with no marker): the valid listed numbers are
+   then added at the end.
+4. **Reply:** the answer, `refused`, the **citations** (number, URL, version, heading path, excerpt), every
+   retrieved **source** with its keyword and vector ranks, the model, prompt version, tokens and time.
+
+**Where the work runs:** the API only stores the question (table `asks`) and queues the
+`recipeai.ai.answer` job; an ai-worker retrieves, calls the LLM through the cache (same question + same
+sources = stored answer, no model call), checks the citations, saves the result and pushes "done" to a Redis
+list. The request waits on that list up to `ASK_WAIT_S` (60 s, or `?wait=`): **200** with the answer, or
+**202** with the id, then `GET /ask/{id}`. Model errors are retried with the Phase 1 backoff; after the last
+retry the question is `failed` and goes to the **dead-letter queue** (`job = answer`), from where an admin
+can send it back. `mode=graph` answers 501 until the knowledge graph exists (Task 10).
+
+```bash
+docker compose exec api python -m scraper.admin rag ask "How much tahini goes in hummus?" --site wikibooks
+```
+
+```
+Use ¾ cup (175 g) tahini [4].
+
+[4] Hummus (Greek) > Ingredients (v1)
+    https://en.wikibooks.org/wiki/Cookbook:Hummus_(Greek)
+
+answered in 3.9 s by qwen2.5:7b-instruct, 1697+33 tokens
+```
+
+**Live questions** (qwen2.5:7b-instruct on the Mac, 6 sources each):
+
+| Question | Result | Citations | LLM time |
+|---|---|---|---|
+| How much tahini goes in hummus? (wikibooks) | "Use ¾ cup (175 g) tahini [4]." | Hummus (Greek) > Ingredients | 3.9 s (again: from the cache) |
+| How long should I soak bulgur for tabbouleh? | "Soak the bulgur for 15 minutes and drain [1]." | editable Tabbouleh | 4.3 s |
+| What goes into falafel? | chickpeas, onions, garlic, parsley, cumin, salt | 3 RecipeRadar falafel recipes | 4.1 s |
+| Compare the amount of tahini in the hummus recipes on different sites | 3 tablespoons [4] vs 120 ml [5] | editable Hummus, RecipeRadar Lemon Pepper Hummus | 4.0 s |
+| How long do I bake banana oat muffins and at what temperature? | "15-18 minutes ..." (no temperature given) | EatFresh Banana Oat Muffins + a muffin page it did not need | 4.6 s |
+| What wine should I serve with hummus? | **refused** | none | 2.5 s |
+
+About 1,200–2,000 tokens in and 15–60 out per answer, 2.5–4.6 s of LLM time, $0. With no ai-worker
+running, `POST /ask?wait=3` replied **202** (`queued`); once the worker was started again the question was
+answered (`GET /ask/{id}` → `done`). Weak points seen: an extra citation that adds nothing (the muffin
+answer), and a partial answer when a fact is missing from the sources (the temperature). The evaluation
+(Task 6) measures correctness and refusals over 30 questions.
 
 ## Configuration
 
