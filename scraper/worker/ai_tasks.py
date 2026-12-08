@@ -4,10 +4,13 @@
                                 embedding and one small JSON answer). The result is left in Redis for
                                 `scraper.admin models check`.
     recipeai.ai.chunk_document  cut one document version into chunks, both schemes (Task 2)
+    recipeai.ai.index_document  chunk one document version if needed and embed its chunks (Task 3). Queued
+                                by `rag index` and by the crawl job for every new or changed version.
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
-and jitter as the crawl jobs (scraper/backoff.py). Later tasks add the chunk-embedding and graph-extraction
-jobs here, with the dead-letter queue.
+and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
+in a way a retry cannot fix) goes to the same dead-letter queue as the crawl jobs, where an admin can send
+it back (`dlq retry ID`, the API or the dashboard). Later tasks add the graph-extraction jobs here.
 """
 
 from __future__ import annotations
@@ -22,6 +25,8 @@ from ..ai import ModelError, get_chat_model, get_embedding_model
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
+from ..jobs import CrawlStore
+from ..rag import indexing
 from ..rag.store import ChunkStore
 from ..settings import get_settings
 from .celery_app import app
@@ -80,3 +85,29 @@ def chunk_document(document_id: int) -> dict:
 def publish_chunk_jobs(document_ids: list[int]) -> None:
     for document_id in document_ids:
         chunk_document.apply_async(args=[document_id])
+
+
+@app.task(bind=True, name="recipeai.ai.index_document", acks_late=True, reject_on_worker_lost=True,
+          max_retries=None)
+def index_document(self, document_id: int) -> dict:
+    """Idempotent: stored chunks and vectors are skipped, so a redelivered job only finishes the rest."""
+    try:
+        result = indexing.index_document(document_id, store=ChunkStore(), cache=ModelCache(),
+                                         embedder=get_embedding_model(get_settings()))
+    except ModelError as exc:
+        if exc.retryable and self.request.retries < MAX_RETRIES:
+            retry_model_error(self, exc)
+        CrawlStore().model_job_failed("index", document_id, str(exc), attempts=self.request.retries + 1,
+                                      http_status=exc.status)
+        log.error("document %s: indexing failed after %d attempts, sent to the dead-letter queue: %s",
+                  document_id, self.request.retries + 1, exc)
+        return {"document_id": document_id, "dead_letter": str(exc)}
+    log.info("document %s indexed: %s new chunks, %d vectors (%d from the model, %d from the cache)",
+             document_id, result.chunked or "no", result.embedded, result.sent_to_model, result.from_cache)
+    return {"document_id": document_id, "chunked": result.chunked, "embedded": result.embedded,
+            "sent_to_model": result.sent_to_model, "from_cache": result.from_cache}
+
+
+def publish_index_jobs(document_ids: list[int]) -> None:
+    for document_id in document_ids:
+        index_document.apply_async(args=[document_id])

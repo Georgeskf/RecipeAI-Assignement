@@ -243,7 +243,9 @@ class SearchResults(BaseModel):
 
 class DeadLetter(BaseModel):
     id: int
-    crawl_id: str
+    job: Literal["crawl", "index"] = "crawl"       # index: a Phase 2 model job (chunk + embed a version)
+    crawl_id: str | None                          # crawl jobs
+    document_id: int | None = None                # model jobs: the document version
     site: str
     url: str
     depth: int
@@ -265,7 +267,8 @@ class DeadLetterList(BaseModel):
 class Retried(BaseModel):
     id: int
     status: Literal["retried"]
-    crawl_id: str
+    job: Literal["crawl", "index"] = "crawl"
+    crawl_id: str | None
     url: str
 
 

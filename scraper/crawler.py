@@ -55,6 +55,7 @@ class PageOutcome:
     document: CleanedPage | None = None
     content_hash: str | None = None
     version: int | None = None
+    document_id: int | None = None               # set by the storage when this fetch made a new version
     duplicate_of: str | None = None
     links: list[Link] = field(default_factory=list)
     candidates: list[CrawlJob] = field(default_factory=list)   # every in-scope child (new or already seen)

@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from scraper.fetcher import HttpFetcher
-from scraper.frontier import Frontier
+from scraper.frontier import CrawlJob, Frontier
 from scraper.jobs import CrawlStore
 from scraper.ratelimit import RateLimiter
 from scraper.settings import get_settings
@@ -46,8 +46,9 @@ def env(site, db_engine, redis_client, monkeypatch):
     monkeypatch.setattr(ctx, "site", lambda site_id: site)
     monkeypatch.setattr(context_mod, "_context", ctx)
 
-    published = []
+    published, indexed = [], []
     monkeypatch.setattr(tasks, "publish", lambda jobs: published.extend(jobs))
+    monkeypatch.setattr(tasks, "publish_index_jobs", lambda ids: indexed.extend(ids))
 
     def fake_retry(countdown=None, exc=None, max_retries=None):
         return RetryRequested(countdown)
@@ -56,7 +57,8 @@ def env(site, db_engine, redis_client, monkeypatch):
     crawl_id = ctx.store.create_crawl(site.id, "full", 50)
     seeds = Frontier(redis_client, crawl_id, site).seed_jobs()
     ctx.store.add_pending(seeds)
-    return {"ctx": ctx, "fake": fake, "crawl_id": crawl_id, "seeds": seeds, "published": published}
+    return {"ctx": ctx, "fake": fake, "crawl_id": crawl_id, "seeds": seeds, "published": published,
+            "indexed": indexed, "site": site, "engine": db_engine}
 
 
 def run(job):
@@ -147,3 +149,38 @@ def test_rate_limited_job_is_deferred_not_counted(env):
     assert run(seed) == "links_only"
     assert ctx.store.attempts(seed) == 1
     assert ctx.store.progress(env["crawl_id"])["done"] == 1
+
+
+def current_documents(engine):
+    from sqlalchemy import select
+
+    from scraper.db.models import Page
+    from scraper.db.session import session_scope
+    with session_scope(engine) as s:
+        return dict(s.execute(select(Page.url, Page.current_document_id)
+                              .where(Page.current_document_id.is_not(None))).all())
+
+
+def test_new_and_changed_pages_of_indexed_sites_are_queued_for_indexing(env, monkeypatch):
+    monkeypatch.setattr(tasks, "indexed_sites", lambda: ["fake"])
+    drain(env)
+    first = current_documents(env["engine"])
+    assert sorted(env["indexed"]) == sorted(first.values()) and len(first) == 3        # the 3 recipes
+    env["indexed"].clear()
+
+    # Re-crawl: only hummus changed. Its new version is queued; the unchanged pages are not.
+    hummus_url = "https://recipes.test/recipe/hummus"
+    env["fake"].pages["/recipe/hummus"] = (200, env["fake"].pages["/recipe/falafel"][1]
+                                           .replace("Falafel", "Hummus with pine nuts"), {})
+    crawl_id = env["ctx"].store.create_crawl("fake", "incremental", 50)
+    jobs = [CrawlJob(crawl_id, "fake", url, 1, 0, "incremental") for url in first]
+    env["ctx"].store.add_pending(jobs)
+    assert {run(job) for job in jobs} == {"changed", "unchanged"}
+    now = current_documents(env["engine"])
+    assert env["indexed"] == [now[hummus_url]] and now[hummus_url] != first[hummus_url]
+
+
+def test_sites_outside_rag_sites_are_not_indexed(env, monkeypatch):
+    monkeypatch.setattr(tasks, "indexed_sites", lambda: ["wikibooks"])
+    drain(env)
+    assert env["indexed"] == []

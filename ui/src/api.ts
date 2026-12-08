@@ -117,7 +117,9 @@ export interface CrawlDetail extends Crawl {
 
 export interface DeadLetter {
   id: number;
-  crawl_id: string;
+  job: "crawl" | "index"; // index: Phase 2 model job (chunk + embed one document version)
+  crawl_id: string | null;
+  document_id: number | null;
   site: string;
   url: string;
   last_error: string;

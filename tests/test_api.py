@@ -329,6 +329,21 @@ def test_admin_lists_and_retries_dead_letters(api, monkeypatch):
     assert api.get("/crawls/c1", headers=api.viewer).json()["status"] == "running"   # crawl reopened
 
 
+def test_failed_index_jobs_share_the_dead_letter_queue(api, db_engine, monkeypatch):
+    from scraper.jobs import CrawlStore
+    queued = []
+    monkeypatch.setattr("scraper.worker.ai_tasks.publish_index_jobs", queued.extend)
+    CrawlStore(db_engine).model_job_failed("index", api.ids["hummus_v2"], "Ollama timed out", attempts=5)
+    items = api.get("/dlq?job=index", headers=api.admin).json()["items"]
+    assert len(items) == 1 and api.get("/dlq", headers=api.admin).json()["total"] == 2
+    letter = items[0]
+    assert letter["job"] == "index" and letter["document_id"] == api.ids["hummus_v2"]
+    assert letter["crawl_id"] is None and letter["url"] == HUMMUS and letter["attempts"] == 5
+    r = api.post(f"/dlq/{letter['id']}/retry", headers=api.admin)
+    assert r.status_code == 200 and r.json()["job"] == "index"
+    assert queued == [api.ids["hummus_v2"]]                     # back to the ai-workers
+
+
 def test_sites_and_stats(api, monkeypatch):
     monkeypatch.setattr(control, "queue_length", lambda: 7)
     monkeypatch.setattr(control, "active_workers", lambda: [{"hostname": "w1", "jobs_done": 3,

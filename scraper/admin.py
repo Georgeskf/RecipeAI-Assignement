@@ -9,7 +9,10 @@
     python -m scraper.admin models check   Phase 2: Ollama, models and a job on an ai-worker all work
     python -m scraper.admin models usage   Phase 2: model calls, tokens, time and cost so far
     python -m scraper.admin rag chunk [--site S]   Phase 2: queue chunking of every current document
-    python -m scraper.admin rag stats              Phase 2: chunks per site and scheme
+    python -m scraper.admin rag index [--site S]   Phase 2: queue chunking + embedding of what is missing
+    python -m scraper.admin rag stats              Phase 2: chunks and vectors per site and scheme
+    python -m scraper.admin rag search "question" [--site S] [--scheme windows] [-k 5]
+                                                   Phase 2: the closest chunks by meaning (vector search)
 """
 
 from __future__ import annotations
@@ -112,13 +115,45 @@ def rag_chunk(site: str | None) -> None:
     print(f"queued {len(ids)} documents for chunking (queue 'ai'); follow with: rag stats")
 
 
+def rag_index(site: str | None) -> None:
+    from .ai import get_embedding_model
+    from .rag.store import ChunkStore
+    from .settings import get_settings
+    from .worker.ai_tasks import publish_index_jobs
+
+    model = get_embedding_model(get_settings()).name
+    ids = ChunkStore().to_index(model, [site] if site else None)
+    publish_index_jobs(ids)
+    print(f"queued {len(ids)} documents for chunking and embedding with {model} (queue 'ai'); "
+          f"follow with: rag stats")
+
+
 def rag_stats() -> None:
     from .rag.store import ChunkStore
 
-    print(f"{'site':<12} {'scheme':<9} {'documents':>9} {'chunks':>7} {'avg tokens':>10} {'max tokens':>10}")
+    print(f"{'site':<12} {'scheme':<9} {'documents':>9} {'chunks':>7} {'embedded':>8} {'avg tokens':>10} "
+          f"{'max tokens':>10}")
     for r in ChunkStore().stats():
-        print(f"{r.site_id:<12} {r.scheme:<9} {r.documents:>9} {r.chunks:>7} {r.avg_tokens:>10} "
-              f"{r.max_tokens:>10}")
+        print(f"{r.site_id:<12} {r.scheme:<9} {r.documents:>9} {r.chunks:>7} {r.embedded:>8} "
+              f"{r.avg_tokens:>10} {r.max_tokens:>10}")
+
+
+def rag_search(question: str, site: str | None, scheme: str, k: int) -> None:
+    from .ai import get_embedding_model
+    from .ai.cache import ModelCache
+    from .rag.vector import vector_search
+    from .settings import get_settings
+
+    embedder = get_embedding_model(get_settings())
+    vector = ModelCache().embed(embedder, [question], kind="query")[0]
+    hits = vector_search(vector, model=embedder.name, scheme=scheme, sites=[site] if site else None, k=k)
+    for rank, h in enumerate(hits, 1):
+        print(f"{rank}. {h.score:.3f}  {h.site_id}  {' > '.join(h.heading_path)}  (v{h.version})")
+        print(f"   {h.url}")
+        snippet = " ".join(h.text.split())
+        print(f"   {snippet[:200]}{'...' if len(snippet) > 200 else ''}")
+    if not hits:
+        print("no embedded chunks yet: run rag index first")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -145,11 +180,19 @@ def main(argv: list[str] | None = None) -> int:
     models.add_parser("usage")
     rag = sub.add_parser("rag", help="Phase 2 retrieval").add_subparsers(dest="action", required=True)
     rag.add_parser("chunk").add_argument("--site")
+    rag.add_parser("index").add_argument("--site")
     rag.add_parser("stats")
+    search = rag.add_parser("search")
+    search.add_argument("question")
+    search.add_argument("--site")
+    search.add_argument("--scheme", default="sections", choices=["sections", "windows"])
+    search.add_argument("-k", type=int, default=5)
     args = parser.parse_args(argv)
 
     if args.cmd == "rag":
-        rag_chunk(args.site) if args.action == "chunk" else rag_stats()
+        {"chunk": lambda: rag_chunk(args.site), "index": lambda: rag_index(args.site),
+         "stats": rag_stats,
+         "search": lambda: rag_search(args.question, args.site, args.scheme, args.k)}[args.action]()
         return 0
 
     if args.cmd == "models":
@@ -178,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(_status(store, args.crawl_id), indent=2))
     elif args.cmd == "dlq" and args.action == "list":
         for d in store.dead_letters():
-            print(f"#{d.id}  {d.attempts} attempts  {d.error_kind}/{d.http_status}  {d.url}")
+            print(f"#{d.id}  [{d.job}]  {d.attempts} attempts  {d.error_kind}/{d.http_status}  {d.url}")
             print(f"      {d.last_error}")
     elif args.cmd == "dlq" and args.action == "retry":
         print("re-queued" if control.retry_dead_letter(args.id, store) else "not found or already retried")

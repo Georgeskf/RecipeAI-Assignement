@@ -65,6 +65,11 @@ def _fits(words: int, max_tokens: int) -> bool:
     return words * TOKENS_PER_WORD <= max_tokens
 
 
+def embedding_text(heading_path: list[str], text: str) -> str:
+    """What the embedding model sees: where the chunk is, then what it says."""
+    return " > ".join(heading_path) + "\n" + text
+
+
 @dataclass
 class Chunk:
     position: int
@@ -75,8 +80,7 @@ class Chunk:
 
     @property
     def embed_text(self) -> str:
-        """What the embedding model sees: where the chunk is, then what it says."""
-        return " > ".join(self.heading_path) + "\n" + self.text
+        return embedding_text(self.heading_path, self.text)
 
     @property
     def content_hash(self) -> str:

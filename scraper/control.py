@@ -13,7 +13,7 @@ import json
 import redis
 
 from .frontier import Frontier
-from .jobs import CrawlStore
+from .jobs import CrawlStore, ModelJob
 from .settings import get_settings
 from .sites import get_site
 from .storage import PostgresStore
@@ -43,12 +43,16 @@ def start_crawl(site_id: str, mode: str = "full", max_pages: int | None = None,
 
 
 def retry_dead_letter(dead_letter_id: int, store: CrawlStore | None = None) -> bool:
+    from .worker.ai_tasks import publish_index_jobs
     from .worker.tasks import publish
 
     job = (store or CrawlStore()).retry_dead_letter(dead_letter_id)
     if job is None:
         return False
-    publish([job])
+    if isinstance(job, ModelJob):          # Phase 2: a failed index job goes back to the ai-workers
+        publish_index_jobs([job.document_id])
+    else:
+        publish([job])
     return True
 
 
