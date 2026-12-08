@@ -37,6 +37,8 @@ x-app-env: &app-env
   EMBED_PRICE_PER_MTOK: ${EMBED_PRICE_PER_MTOK:-0}
   RAG_SITES: ${RAG_SITES:-wikibooks,eatfresh,reciperadar,editable}
   QUERY_EMBED_TIMEOUT_S: ${QUERY_EMBED_TIMEOUT_S:-20}
+  ASK_K: ${ASK_K:-6}
+  ASK_WAIT_S: ${ASK_WAIT_S:-60}
 
 x-app-image: &app-image
   build: { context: ., dockerfile: docker/Dockerfile, target: app }

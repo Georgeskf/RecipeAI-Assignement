@@ -22,22 +22,23 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import Engine
 
-from .db.models import Crawl, CrawlUrl, DeadLetter, Document
+from .db.models import AskRow, Crawl, CrawlUrl, DeadLetter, Document
 from .db.session import session_scope
 from .fetcher import FetchError
 from .frontier import CrawlJob
 from .urls import url_hash
 
 ACTIVE = ("pending", "running", "retrying")
-MODEL_JOBS = ("index",)          # Phase 2 jobs of the ai-workers that can end in the dead-letter queue
+MODEL_JOBS = ("index", "answer")   # Phase 2 jobs of the ai-workers that can end in the dead-letter queue
 FINAL = ("done", "failed")
 
 
 @dataclass(frozen=True)
 class ModelJob:
     """A failed model job sent back from the dead-letter queue: what to queue again."""
-    job: str                 # index
-    document_id: int
+    job: str                         # index | answer
+    document_id: int | None = None   # index: the document version
+    ask_id: str | None = None        # answer: the question
 
 
 def _now() -> datetime:
@@ -207,17 +208,40 @@ class CrawlStore:
                                                     "failed_at", "retried_at")}))
         return True
 
+    def answer_job_failed(self, ask_id: str, error: str, *, attempts: int,
+                          http_status: int | None = None) -> bool:
+        """An answer job (Phase 2) used up its retries: dead-letter entry for that question, upserted."""
+        with self._session() as s:
+            ask = s.get(AskRow, ask_id)
+            if ask is None:
+                return False
+            values = {"job": "answer", "crawl_id": None, "ask_id": ask_id, "site_id": ask.site_id or "all",
+                      "url_hash": ask_id, "url": f"question: {ask.question[:500]}", "depth": 0,
+                      "mode": "answer",
+                      "last_error": error[:2000], "error_kind": "model", "http_status": http_status,
+                      "attempts": attempts, "status": "failed", "failed_at": _now(), "retried_at": None}
+            stmt = insert(DeadLetter).values(values)
+            s.execute(stmt.on_conflict_do_update(
+                index_elements=["job", "ask_id"], index_where=DeadLetter.ask_id.is_not(None),
+                set_={k: stmt.excluded[k] for k in ("last_error", "http_status", "attempts", "status",
+                                                    "failed_at", "retried_at")}))
+        return True
+
     def retry_dead_letter(self, dead_letter_id: int) -> CrawlJob | ModelJob | None:
         """Admin action: put a failed job back in the queue. A crawl job's URL gets a fresh set of attempts
-        and its crawl is reopened if it had finished; a model job is simply queued again.
+        and its crawl is reopened if it had finished; a model job is queued again (an answer job's
+        question goes back to "queued").
         Returns the job to publish, or None if the entry does not exist / was already retried."""
         with self._session() as s:
             dl = s.get(DeadLetter, dead_letter_id, with_for_update=True)
             if dl is None or dl.status != "failed":
                 return None
             dl.status, dl.retried_at = "retried", _now()
+            if dl.job == "answer":            # the question is asked again: back to "queued"
+                s.execute(update(AskRow).where(AskRow.id == dl.ask_id)
+                          .values(status="queued", error=None, finished_at=None))
             if dl.job in MODEL_JOBS:
-                return ModelJob(dl.job, dl.document_id)
+                return ModelJob(dl.job, dl.document_id, dl.ask_id)
             s.execute(update(CrawlUrl)
                       .where(CrawlUrl.crawl_id == dl.crawl_id, CrawlUrl.url_hash == dl.url_hash)
                       # attempts back to 0: the URL gets a full set of retries again (the site may be fixed)

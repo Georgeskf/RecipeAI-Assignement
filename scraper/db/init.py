@@ -46,6 +46,11 @@ UPGRADES = [
     f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS search_vector tsvector "
     f"GENERATED ALWAYS AS ({CHUNK_SEARCH_SQL}) STORED",
     "CREATE INDEX IF NOT EXISTS ix_chunks_search ON chunks USING gin (search_vector)",
+    # Phase 2, Task 5: failed answer jobs in the dead-letter queue (the asks table is new: create_all)
+    "ALTER TABLE dead_letters ADD COLUMN IF NOT EXISTS ask_id varchar(32) "
+    "REFERENCES asks (id) ON DELETE CASCADE",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_dead_letter_ask ON dead_letters (job, ask_id) "
+    "WHERE ask_id IS NOT NULL",
 ]
 
 

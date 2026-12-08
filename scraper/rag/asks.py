@@ -1,0 +1,83 @@
+"""Questions and their answers in PostgreSQL (table `asks`), and the work of the answer job (Phase 2, Task 5).
+
+    API     AskStore.create()  -> row "queued", then the job recipeai.ai.answer(id) is queued
+    worker  run_ask()          -> "running": hybrid search, LLM answer with checked citations -> "done"
+            on a model error   -> retried with backoff; after the last retry "failed" + dead-letter queue
+
+A job that arrives twice for a question already answered does nothing, so redelivery is safe.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy.engine import Engine
+
+from ..ai import ChatModel, EmbeddingModel
+from ..ai.cache import ModelCache
+from ..db.models import AskRow
+from ..db.session import get_engine, session_scope
+from .answer import Answer, answer_question
+from .hybrid import hybrid_search
+from .query import normalize
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class AskStore:
+    def __init__(self, engine: Engine | None = None):
+        self.engine = engine or get_engine()
+
+    def create(self, question: str, *, mode: str = "rag", site: str | None = None, scheme: str = "sections",
+               k: int = 6, username: str | None = None) -> str:
+        ask_id = uuid.uuid4().hex
+        with session_scope(self.engine) as s:
+            s.add(AskRow(id=ask_id, question=question.strip(), mode=mode, site_id=site, scheme=scheme, k=k,
+                         status="queued", username=username, created_at=_now()))
+        return ask_id
+
+    def get(self, ask_id: str) -> AskRow | None:
+        with session_scope(self.engine) as s:
+            return s.get(AskRow, ask_id)
+
+    def start(self, ask_id: str) -> AskRow | None:
+        """Mark running and return the ask; None if unknown or already answered (duplicate delivery)."""
+        with session_scope(self.engine) as s:
+            ask = s.get(AskRow, ask_id, with_for_update=True)
+            if ask is None or ask.status == "done":
+                return None
+            ask.status, ask.error = "running", None
+            return ask
+
+    def finish(self, ask_id: str, answer: Answer) -> None:
+        data = answer.to_dict()
+        with session_scope(self.engine) as s:
+            ask = s.get(AskRow, ask_id)
+            for key in ("answer", "refused", "citations", "sources", "dropped_citations", "model",
+                        "prompt_version", "input_tokens", "output_tokens", "seconds", "cached"):
+                setattr(ask, key, data[key])
+            ask.status, ask.finished_at = "done", _now()
+
+    def failed(self, ask_id: str, error: str) -> None:
+        with session_scope(self.engine) as s:
+            ask = s.get(AskRow, ask_id)
+            if ask is not None:
+                ask.status, ask.error, ask.finished_at = "failed", error[:2000], _now()
+
+
+def run_ask(ask_id: str, *, store: AskStore, cache: ModelCache, chat: ChatModel,
+            embedder: EmbeddingModel) -> Answer | None:
+    """Answer one stored question. On the worker the question is embedded directly (through the cache):
+    this already is the queued job, so it does not queue another one and wait for it."""
+    ask = store.start(ask_id)
+    if ask is None:
+        return None
+    hits = hybrid_search(ask.question, scheme=ask.scheme, sites=[ask.site_id] if ask.site_id else None,
+                         k=ask.k, engine=store.engine, model=embedder.name,
+                         vector_of=lambda q: cache.embed(embedder, [normalize(q)], kind="query")[0])
+    answer = answer_question(ask.question, hits, chat=chat, cache=cache)
+    store.finish(ask_id, answer)
+    return answer

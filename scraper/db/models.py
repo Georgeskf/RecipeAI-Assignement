@@ -46,9 +46,9 @@ Phase 2, Task 2:
 
 Phase 2, Task 3:
 
-  dead_letters        also holds the model jobs that failed after all their retries: job = 'index' and the
-                      document version, no crawl (crawl jobs keep job = 'crawl'). One entry per job and
-                      version (partial unique index uq_dead_letter_job).
+  dead_letters        also holds the model jobs that failed after all their retries: job = 'index' with the
+                      document version, or job = 'answer' with the question (Task 5); no crawl (crawl jobs
+                      keep job = 'crawl'). One entry per job and version / question (partial unique indexes).
   chunks.search_vector
                       full-text index of a chunk (Task 4): heading path (weight A) + text (weight B), GIN
                       index, computed by PostgreSQL. The keyword half of hybrid search.
@@ -150,12 +150,14 @@ class DeadLetter(Base):
         UniqueConstraint("crawl_id", "url_hash", name="uq_dead_letter"),
         Index("uq_dead_letter_job", "job", "document_id", unique=True,
               postgresql_where=sql("document_id IS NOT NULL")),
+        Index("uq_dead_letter_ask", "job", "ask_id", unique=True, postgresql_where=sql("ask_id IS NOT NULL")),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    job: Mapped[str] = mapped_column(String(16), default="crawl", server_default="crawl")   # crawl | index
+    job: Mapped[str] = mapped_column(String(16), default="crawl", server_default="crawl")  # or index, answer
     crawl_id: Mapped[str | None] = mapped_column(ForeignKey("crawls.id", ondelete="CASCADE"))   # crawl jobs
-    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))  # model
+    document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))  # index
+    ask_id: Mapped[str | None] = mapped_column(ForeignKey("asks.id", ondelete="CASCADE"))  # answer
     site_id: Mapped[str] = mapped_column(String(64), index=True)
     url_hash: Mapped[str] = mapped_column(String(40))
     url: Mapped[str] = mapped_column(Text)
