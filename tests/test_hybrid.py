@@ -121,3 +121,82 @@ def test_a_model_error_is_reported_at_once(worker, monkeypatch):
     monkeypatch.setattr(worker.embedder, "embed", down)
     with pytest.raises(QueryEmbeddingError, match="connection refused"):
         worker.vector("anything new")
+
+
+# --------------------------------------------------------------------------- fusion
+
+
+def test_any_word_matching_for_questions(db_engine):
+    doc = chunked(db_engine, new_version(db_engine, blocks()))
+    question = "how much tahini goes into saffron rice"
+    assert keyword_search(question, match="all", engine=db_engine) == []
+    assert {h.document_id for h in keyword_search(question, engine=db_engine)} == {doc}
+    assert keyword_search("tahini -chickpeas", engine=db_engine) == []          # exclusion still works
+
+
+def fake_hit(chunk_id, score=0.5):
+    from scraper.rag.vector import Hit
+    return Hit(chunk_id, 1, "wikibooks", "u", 1, "sections", ["T"], f"text {chunk_id}", None, score)
+
+
+def test_rrf_prefers_a_chunk_found_by_both_searches():
+    from scraper.rag.hybrid import RRF_K, rrf
+    keyword = [fake_hit(1), fake_hit(2), fake_hit(3)]
+    vector = [fake_hit(4), fake_hit(3), fake_hit(5)]
+    fused = rrf(keyword, vector)
+    assert fused[0].chunk_id == 3                                  # 3rd and 2nd: in both lists
+    assert fused[0].score == pytest.approx(1 / (RRF_K + 3) + 1 / (RRF_K + 2), abs=1e-6)
+    assert (fused[0].keyword_rank, fused[0].vector_rank) == (3, 2)
+    assert [h.chunk_id for h in fused[1:3]] == [1, 4]               # tie at rank 1: keyword first (lower id)
+    assert fused[1].vector_rank is None and len(fused) == 5
+
+
+@pytest.fixture
+def indexed(db_engine, monkeypatch):
+    """Three pages indexed with the fake embedder; hybrid search uses it for the question too."""
+    from scraper.ai.cache import ModelCache
+    from scraper.ai.fake import FakeEmbeddings
+    from scraper.db.models import EMBED_DIM
+    from scraper.rag import hybrid
+    from scraper.rag.indexing import index_document
+
+    embedder = FakeEmbeddings(dim=EMBED_DIM)
+    monkeypatch.setattr(hybrid, "get_embedding_model", lambda settings: embedder)
+    docs = {
+        "hummus": new_version(db_engine, page("Hummus", "Blend chickpeas with tahini.")),
+        "falafel": new_version(db_engine, page("Falafel", "Fry the chickpea balls."), url=FALAFEL),
+        "pesto": new_version(db_engine, page("Pesto", "Blend basil with pine nuts."), site="eatfresh",
+                             url="https://eatfresh.org/recipe/pesto/"),
+    }
+    for doc in docs.values():
+        index_document(doc, store=ChunkStore(db_engine), cache=ModelCache(db_engine), embedder=embedder)
+    texts = {name: embedding_text(r.heading_path, r.text)
+             for name, doc in docs.items() for r in ChunkStore(db_engine).for_document(doc, "sections")}
+    return docs, texts, embedder
+
+
+def test_hybrid_combines_both_lists(db_engine, indexed):
+    from scraper.rag.hybrid import hybrid_search
+    docs, texts, embedder = indexed
+    # the question's words match falafel and hummus ("chickpea"); its vector is closest to hummus
+    vector_of = lambda q: embedder.vector(texts["hummus"])          # noqa: E731
+    hits = hybrid_search("chickpea", engine=db_engine, vector_of=vector_of)
+    assert hits[0].document_id == docs["hummus"]                    # 1st by meaning and found by words
+    assert hits[0].vector_rank == 1 and hits[0].keyword_rank is not None
+    assert {h.document_id for h in hits} == set(docs.values())      # pesto only through the vector list
+
+    keyword_only = hybrid_search("chickpea", mode="keyword", engine=db_engine, vector_of=vector_of)
+    assert {h.document_id for h in keyword_only} == {docs["hummus"], docs["falafel"]}
+    assert all(h.vector_rank is None for h in keyword_only)
+    vector_only = hybrid_search("chickpea", mode="vector", engine=db_engine, vector_of=vector_of)
+    assert vector_only[0].document_id == docs["hummus"] and all(h.keyword_rank is None for h in vector_only)
+
+
+def test_hybrid_site_filter_applies_to_both_lists(db_engine, indexed):
+    from scraper.rag.hybrid import hybrid_search
+    docs, texts, embedder = indexed
+    hits = hybrid_search("chickpea", sites=["eatfresh"], engine=db_engine,
+                         vector_of=lambda q: embedder.vector(texts["hummus"]))
+    assert [h.document_id for h in hits] == [docs["pesto"]] and hits[0].keyword_rank is None
+    assert hybrid_search("chickpea", k=1, engine=db_engine,
+                         vector_of=lambda q: embedder.vector(texts["hummus"]))[0].document_id == docs["hummus"]
