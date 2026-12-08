@@ -239,6 +239,32 @@ class SearchResults(BaseModel):
     items: list[SearchHit]
 
 
+class HybridHit(BaseModel):
+    chunk_id: int
+    document_id: int
+    site: str
+    url: str = Field(description="the page the chunk comes from (for citations)")
+    version: int
+    scheme: str
+    heading_path: list[str] = Field(examples=[["Hummus", "Ingredients"]])
+    text: str
+    source_url: str | None = Field(description="RecipeRadar: the recipe's own site")
+    score: float = Field(description="Reciprocal Rank Fusion score: sum of 1 / (60 + rank)")
+    keyword_rank: int | None = Field(description="position in the keyword list, null if not in it")
+    keyword_score: float | None
+    vector_rank: int | None = Field(description="position in the vector list, null if not in it")
+    vector_score: float | None = Field(description="cosine similarity with the question")
+
+
+class HybridResults(BaseModel):
+    query: str
+    mode: Literal["hybrid", "keyword", "vector"]
+    scheme: Literal["sections", "windows"]
+    site: str | None
+    seconds: float
+    items: list[HybridHit]
+
+
 # ------------------------------------------------------------------ dead-letter queue and system
 
 class DeadLetter(BaseModel):

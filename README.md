@@ -30,7 +30,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 1. Setup: pgvector, one interface for all model calls, model job queue, cache, cost tracking | ✅ done |
 | 2. Chunking (two schemes, chunk job, `GET /documents/{id}/chunks`) | ✅ done |
 | 3. Embeddings, vector store and re-indexing (`rag index`, `rag search`) | ✅ done |
-| 4. Hybrid search (keyword + vector) | planned |
+| 4. Hybrid search: keyword + vector with RRF (`GET /search/hybrid`) | ✅ done |
 | 5. Cited answers (`POST /ask`) | planned |
 | 6. Evaluation (30 questions) | planned |
 | 7. Ontology | planned |
@@ -226,6 +226,7 @@ both. The docs only describe the API; every request still needs a token and the 
 | `GET /documents/{id}` | viewer | Blocks, site fields, tables, links on the page, and crawled pages linking to it |
 | `GET /documents/{id}/versions` | viewer | Every version, with blocks added and removed compared with the previous one |
 | `GET /search?q=` | viewer | Full-text search with highlighted snippets; `site`, `page`, `page_size`, `include_removed` |
+| `GET /search/hybrid?q=` | viewer | Phase 2: chunks for a question, keyword + vector fused with RRF; `site`, `scheme`, `mode`, `k` |
 | `GET /dlq`, `POST /dlq/{id}/retry` | admin | Failed jobs (URL, last error, attempts); send one back to the queue |
 | `GET /sites`, `GET /stats` | viewer | Sites with page counts; queue length, workers, running crawls, failed jobs (for the dashboard) |
 | `GET /health` | public | Database, Redis and queue reachable; queue length; active workers |
@@ -452,7 +453,7 @@ lists, tables) per document version, which is what structure-aware chunking need
 |---|---|---|
 | Where the vectors live | next to the chunks, documents, versions and the full-text index | a second database, kept in sync by our code |
 | Version filter ("current version of active pages only") | one SQL join, always exact | copy the version and page status into every point, update them on each re-crawl |
-| Hybrid search (Task 4) | keyword and vector scores in one SQL query | keyword search stays in PostgreSQL: two queries, merged in Python |
+| Hybrid search (Task 4) | keyword and vector lists from the same tables, with the same version filter | keyword search stays in PostgreSQL, vectors in Qdrant: two stores to keep consistent |
 | Consistency | chunk and vector written in one transaction | can drift if a write to one side fails |
 | Speed | HNSW, ~3 ms per query in the database on 16k chunks | faster on many millions of vectors, quantization, sharding |
 | Operations | nothing new (extension already in the image) | one more container, its own backups |
@@ -512,6 +513,65 @@ rag search "how much tahini in hummus" --site editable
 
 Only the 2 chunks whose text changed were embedded; version 4's chunks are still stored but no longer
 returned. Putting the file back made version 6: `5 vectors (0 from the model, 5 from the cache)`.
+
+## Phase 2: hybrid search (Task 4)
+
+Keyword search and vector search find different things, so both are run and their lists are fused
+(`scraper/rag/hybrid.py`):
+
+| | finds | misses |
+|---|---|---|
+| **Keyword** (`chunks.search_vector`, GIN index) | exact words, names, numbers: `tahini`, `bulgur`, `350 F`; stems (`chickpeas` = `chickpea`) | other words for the same thing |
+| **Vector** (`chunks.embedding`, HNSW) | meaning: "vegan breakfast with oats" finds granola | rare exact words, names, numbers |
+
+- **Keyword half:** PostgreSQL full-text search on each chunk; words in the heading path count more than
+  words in the text. For questions it keeps chunks with *any* of the words (more matches rank higher),
+  because a question like "how much tahini goes in hummus" rarely has all its words in one chunk.
+- **Vector half:** the question's vector is made by an **ai-worker job** (`recipeai.ai.embed_query`), never
+  inside the API request. The API first looks in the model cache (a question asked before costs one
+  database read), otherwise queues the job and waits on a Redis list (BLPOP). If no ai-worker answers within
+  `QUERY_EMBED_TIMEOUT_S` (20 s), the API answers **503** with the reason; the job message expires at the
+  same time.
+- **Fusion: Reciprocal Rank Fusion.** The two scores cannot be compared (text rank vs cosine similarity), so
+  only positions are used: each chunk gets `score = Σ 1 / (60 + rank)` over the lists it is in (top 50 of
+  each). A chunk high in both lists beats a chunk first in only one. k = 60 is the value from the original
+  paper (Cormack et al., 2009). Every result keeps its keyword rank and vector rank, so the order can be
+  explained.
+- **Filters:** `site` (both lists), `scheme` (`sections` | `windows`), and `mode` (`keyword` or `vector`
+  alone, for comparisons and the evaluation in Task 6). Only the current version of active pages is
+  searched.
+
+```bash
+docker compose exec api python -m scraper.admin rag search "how much tahini goes in hummus" --site wikibooks
+curl -s -G "localhost:8000/search/hybrid" -H "Authorization: Bearer $TOKEN" \
+     --data-urlencode "q=how much tahini goes in hummus" -d site=wikibooks -d k=3
+```
+
+```
+hybrid sections wikibooks 0.128 s
+score   keyword  vector  chunk
+0.0320  #3       #2      Hummus (Greek) > Recipe facts
+0.0320  #2       #3      Hummus (Greek) > Notes, tips, and variations
+0.0318  #1       #5      Hummus (Greek)
+```
+
+**Keyword vs vector vs hybrid on the crawled data** (top 3 chunks, `sections`, all sites):
+
+| Question | Keyword | Vector | Hybrid |
+|---|---|---|---|
+| `tahini` | RecipeRadar recipes with tahini | EatFresh Goddess Dressing, Eggplant Salad, editable Hummus | RecipeRadar recipes with tahini |
+| `sesame paste dip` | Wikibooks Artichoke Dip (the word "dip") | EatFresh Ranch Dip, Dunking Dip | EatFresh Green Beans with Sesame Sauce, Dunking Dip |
+| `how long to bake banana bread` | Wikibooks Banana > Recipes, Baking Powder | Banana Oat Muffins, Banana Nut Muffins | 8 Desserts in 1 Pan > Banana bread, Banana Pancakes |
+| `vegan breakfast with oats` | Oat Muffins, Breakfast Sludge, Vegan Cheese | Breakfast Scramble, Granola | Banana Oatmeal Breakfast Cookies, Oat Muffins |
+| `what can I cook with chickpeas and spinach` | RecipeRadar chickpea pages | RecipeRadar chickpea pages | RecipeRadar chickpea pages (found by both) |
+
+Hybrid usually puts first what both lists agree on ("banana bread" is a heading found by words *and*
+meaning). Neither list connects "sesame paste" to *tahini* here: a limit of the embedding model on short
+phrases, which the evaluation (Task 6) measures over 30 questions.
+
+**Speed:** keyword 10–40 ms; vector 30–120 ms including the ai-worker round trip for a new question (about
+0.4 s for the first question after the model is loaded); hybrid 40–70 ms; a cached question 0.09 s through
+the API. **No ai-worker:** a new question gets 503 after 20 s, a question asked before still works.
 
 ## Configuration
 
@@ -603,7 +663,8 @@ ui/                       web UI (React + TypeScript + Vite): src/pages (Login, 
                           DocumentPage), src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
 scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks and vectors in
-                          PostgreSQL), indexing.py (chunk + embed one version), vector.py (vector search)
+                          PostgreSQL), indexing.py (chunk + embed one version), vector.py, keyword.py,
+                          query.py (question vector via an ai-worker job), hybrid.py (RRF fusion)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
 tests/                    unit tests and saved HTML / robots.txt fixtures

@@ -35,18 +35,24 @@ class Hit:
     score: float
 
 
+def current_chunks(score, scheme: str, sites: list[str] | None):
+    """SELECT of chunks + `score`, limited to the current version of active pages (shared by the vector and
+    keyword searches)."""
+    c = ChunkRow
+    query = (select(c.id, c.document_id, c.site_id, c.url, c.version, c.scheme, c.heading_path, c.text,
+                    c.source_url, score)
+             .join(Page, Page.current_document_id == c.document_id)
+             .where(Page.status == "active", c.scheme == scheme))
+    return query.where(c.site_id.in_(sites)) if sites else query
+
+
 def vector_search(query_vector: list[float], *, model: str, scheme: str = "sections",
                   sites: list[str] | None = None, k: int = 10, engine: Engine | None = None) -> list[Hit]:
     c = ChunkRow
     distance = c.embedding.cosine_distance(query_vector)
-    query = (select(c.id, c.document_id, c.site_id, c.url, c.version, c.scheme, c.heading_path, c.text,
-                    c.source_url, distance)
-             .join(Page, Page.current_document_id == c.document_id)
-             .where(Page.status == "active", c.scheme == scheme, c.embed_model == model,
-                    c.embedding.is_not(None))
+    query = (current_chunks(distance, scheme, sites)
+             .where(c.embed_model == model, c.embedding.is_not(None))
              .order_by(distance).limit(k))
-    if sites:
-        query = query.where(c.site_id.in_(sites))
     with session_scope(engine or get_engine()) as s:
         # The filters above are applied after the index scan; iterative scans keep reading the index
         # until k rows pass them (pgvector >= 0.8), so a filter never leaves the result short.

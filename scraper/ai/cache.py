@@ -84,6 +84,12 @@ class ModelCache:
                            input_tokens=round(result.tokens * share), seconds=result.seconds * share)
         return [list(found[k]) for k in keys]
 
+    def cached_vector(self, model_name: str, text: str, *, kind: EmbedKind = "query") -> list[float] | None:
+        """The stored vector of a text, or None. Only reads the database: never calls a model."""
+        with session_scope(self.engine) as s:
+            hit = s.get(ModelCacheEntry, _key("embed", model_name, kind, text))
+            return list(hit.vector) if hit is not None and hit.vector is not None else None
+
     # ------------------------------------------------------------------ cost report
 
     def usage(self, settings: Settings | None = None) -> list[UsageRow]:

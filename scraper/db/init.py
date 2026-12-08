@@ -19,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 from ..auth import UserStore
 from ..logging_setup import setup_logging
 from ..settings import get_settings
-from .models import EMBED_DIM, SEARCH_VECTOR_SQL, Base
+from .models import CHUNK_SEARCH_SQL, EMBED_DIM, SEARCH_VECTOR_SQL, Base
 from .session import get_engine
 
 log = logging.getLogger(__name__)
@@ -42,6 +42,10 @@ UPGRADES = [
     "ALTER TABLE dead_letters ALTER COLUMN crawl_id DROP NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_dead_letter_job ON dead_letters (job, document_id) "
     "WHERE document_id IS NOT NULL",
+    # Phase 2, Task 4: keyword search on chunks (the keyword half of hybrid search)
+    f"ALTER TABLE chunks ADD COLUMN IF NOT EXISTS search_vector tsvector "
+    f"GENERATED ALWAYS AS ({CHUNK_SEARCH_SQL}) STORED",
+    "CREATE INDEX IF NOT EXISTS ix_chunks_search ON chunks USING gin (search_vector)",
 ]
 
 

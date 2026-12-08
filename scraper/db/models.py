@@ -49,6 +49,9 @@ Phase 2, Task 3:
   dead_letters        also holds the model jobs that failed after all their retries: job = 'index' and the
                       document version, no crawl (crawl jobs keep job = 'crawl'). One entry per job and
                       version (partial unique index uq_dead_letter_job).
+  chunks.search_vector
+                      full-text index of a chunk (Task 4): heading path (weight A) + text (weight B), GIN
+                      index, computed by PostgreSQL. The keyword half of hybrid search.
   chunks.embedding    the chunk's vector (pgvector, EMBED_DIM dimensions) and the model that made it, with an
                       HNSW index for cosine distance. NULL until the ai-worker has embedded the chunk.
 """
@@ -85,6 +88,11 @@ SEARCH_VECTOR_SQL = ("setweight(to_tsvector('english', coalesce(title, '')), 'A'
 # Size of the chunk vectors: bge-m3 gives 1024 numbers (EMBED_DIM in the settings must match). A model with
 # another size needs a new column and a full re-index.
 EMBED_DIM = 1024
+
+
+# Chunks (Phase 2, Task 4): the heading path ("Hummus > Ingredients") weighs more than the text.
+CHUNK_SEARCH_SQL = ("setweight(to_tsvector('english', heading_path::text), 'A') || "
+                    "setweight(to_tsvector('english', text), 'B')")
 
 
 def utcnow() -> datetime:
@@ -302,6 +310,7 @@ class ChunkRow(Base):
         Index("ix_chunks_scheme_site", "scheme", "site_id"),
         Index("ix_chunks_embedding", "embedding", postgresql_using="hnsw",
               postgresql_ops={"embedding": "vector_cosine_ops"}),
+        Index("ix_chunks_search", "search_vector", postgresql_using="gin"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -319,4 +328,5 @@ class ChunkRow(Base):
     content_hash: Mapped[str] = mapped_column(String(64), index=True)   # sha256 of heading path + text
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))   # NULL until embedded
     embed_model: Mapped[str | None] = mapped_column(String(128))
+    search_vector = mapped_column(TSVECTOR, Computed(CHUNK_SEARCH_SQL, persisted=True), deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
