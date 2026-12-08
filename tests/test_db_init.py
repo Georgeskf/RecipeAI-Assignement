@@ -49,6 +49,17 @@ def test_upgrade_lets_model_jobs_into_an_older_dead_letter_queue(db_engine):
     assert "uq_dead_letter_job" in indexes
 
 
+def test_upgrade_adds_keyword_search_to_chunks(db_engine):
+    with db_engine.begin() as conn:      # a chunks table as it was before Task 4
+        conn.execute(text("DROP INDEX ix_chunks_search"))
+        conn.execute(text("ALTER TABLE chunks DROP COLUMN search_vector"))
+    init.upgrade(db_engine)
+    init.upgrade(db_engine)
+    columns = {c["name"] for c in inspect(db_engine).get_columns("chunks")}
+    indexes = {i["name"] for i in inspect(db_engine).get_indexes("chunks")}
+    assert "search_vector" in columns and "ix_chunks_search" in indexes
+
+
 def test_pgvector_extension_is_enabled(db_engine):
     init.create_extensions(db_engine)
     init.create_extensions(db_engine)    # safe to run at every start
