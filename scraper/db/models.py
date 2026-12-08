@@ -52,6 +52,10 @@ Phase 2, Task 3:
   chunks.search_vector
                       full-text index of a chunk (Task 4): heading path (weight A) + text (weight B), GIN
                       index, computed by PostgreSQL. The keyword half of hybrid search.
+  asks                one row per question asked (Task 5): the answer, whether it was refused, its citations,
+                      the retrieved sources with their ranks, citations dropped because they pointed to no
+                      retrieved source, model, prompt version, tokens and time. Answered by an ai-worker job;
+                      the history feeds the UI and the evaluation.
   chunks.embedding    the chunk's vector (pgvector, EMBED_DIM dimensions) and the model that made it, with an
                       HNSW index for cosine distance. NULL until the ai-worker has embedded the chunk.
 """
@@ -330,3 +334,30 @@ class ChunkRow(Base):
     embed_model: Mapped[str | None] = mapped_column(String(128))
     search_vector = mapped_column(TSVECTOR, Computed(CHUNK_SEARCH_SQL, persisted=True), deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AskRow(Base):
+    __tablename__ = "asks"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)            # uuid hex
+    question: Mapped[str] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(16), default="rag")              # rag | graph (Task 10)
+    site_id: Mapped[str | None] = mapped_column(String(64))
+    scheme: Mapped[str] = mapped_column(String(32), default="sections")
+    k: Mapped[int] = mapped_column(Integer, default=6)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)  # queued..failed
+    answer: Mapped[str | None] = mapped_column(Text)
+    refused: Mapped[bool | None] = mapped_column(Boolean)
+    citations: Mapped[list | None] = mapped_column(JSONB)       # cited sources: URL, version, heading path
+    sources: Mapped[list | None] = mapped_column(JSONB)         # every retrieved chunk, with its ranks
+    dropped_citations: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str | None] = mapped_column(String(128))
+    prompt_version: Mapped[str | None] = mapped_column(String(80))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    username: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
