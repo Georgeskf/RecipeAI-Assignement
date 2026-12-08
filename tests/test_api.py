@@ -141,7 +141,7 @@ def test_wrong_credentials_are_refused(api, username, password):
 
 
 @pytest.mark.parametrize("path", ["/documents", "/search?q=hummus", "/crawls/c1", "/pages/1/raw", "/stats",
-                                  "/sites", "/dlq", "/documents/1/chunks"])
+                                  "/sites", "/dlq", "/documents/1/chunks", "/search/hybrid?q=hummus"])
 def test_every_endpoint_except_health_needs_a_token(api, path):
     assert api.get(path).status_code == 401
     assert api.get(path, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
@@ -277,6 +277,48 @@ def test_search_uses_stems_ranks_and_highlights(api):
     assert "<mark>chickpea</mark>" in falafel["snippet"]
 
 
+def test_hybrid_search_returns_chunks_with_both_ranks(api, db_engine, monkeypatch):
+    from scraper.ai.cache import ModelCache
+    from scraper.ai.fake import FakeEmbeddings
+    from scraper.db.models import EMBED_DIM
+    from scraper.rag import hybrid
+    from scraper.rag.chunking import embedding_text
+    from scraper.rag.indexing import index_document
+    from scraper.rag.store import ChunkStore
+    embedder = FakeEmbeddings(dim=EMBED_DIM)
+    monkeypatch.setattr(hybrid, "get_embedding_model", lambda settings: embedder)
+    for name in ("hummus_v2", "falafel", "pesto"):
+        index_document(api.ids[name], store=ChunkStore(db_engine), cache=ModelCache(db_engine), embedder=embedder)
+    first = ChunkStore(db_engine).for_document(api.ids["hummus_v2"], "sections")[0]
+    hummus_text = embedding_text(first.heading_path, first.text)
+    monkeypatch.setattr("scraper.api.routes.search.query_vector",
+                        lambda text, cache: embedder.vector(hummus_text))   # the "question" means hummus
+    r = api.get("/search/hybrid?q=chickpea&k=5", headers=api.viewer)
+    assert r.status_code == 200
+    body = r.json()
+    top = body["items"][0]
+    assert body["mode"] == "hybrid" and body["scheme"] == "sections" and body["seconds"] >= 0
+    assert top["document_id"] == api.ids["hummus_v2"] and top["vector_rank"] == 1 and top["keyword_rank"]
+    assert top["url"] == HUMMUS and top["version"] == 2 and top["heading_path"][0] == "Hummus"
+    keyword = api.get("/search/hybrid?q=chickpea&mode=keyword", headers=api.viewer).json()["items"]
+    assert {i["document_id"] for i in keyword} == {api.ids["hummus_v2"], api.ids["falafel"]}
+    assert all(i["vector_rank"] is None for i in keyword)
+    only = api.get("/search/hybrid?q=chickpea&site=eatfresh", headers=api.viewer).json()["items"]
+    assert {i["site"] for i in only} == {"eatfresh"}
+    assert api.get("/search/hybrid?q=x&mode=bad", headers=api.viewer).status_code == 422
+
+
+def test_hybrid_search_without_an_ai_worker_is_503(api, monkeypatch):
+    from scraper.rag.query import QueryEmbeddingError
+
+    def no_worker(text, cache):
+        raise QueryEmbeddingError("no ai-worker embedded the question within 20 s")
+    monkeypatch.setattr("scraper.api.routes.search.query_vector", no_worker)
+    r = api.get("/search/hybrid?q=hummus", headers=api.viewer)
+    assert r.status_code == 503 and "ai-worker" in r.json()["detail"]
+    assert api.get("/search/hybrid?q=hummus&mode=keyword", headers=api.viewer).status_code == 200   # no vector
+
+
 def test_search_title_matches_rank_first(api):
     r = api.get("/search?q=hummus", headers=api.viewer).json()
     assert r["items"][0]["title"] == "Hummus"
@@ -373,7 +415,7 @@ def test_openapi_documents_roles(api):
     spec = api.get("/openapi.json").json()
     assert {"/crawls", "/crawls/{crawl_id}", "/pages/{page_id}/raw", "/documents", "/documents/{document_id}",
             "/documents/{document_id}/versions", "/search", "/dlq", "/dlq/{dead_letter_id}/retry",
-            "/health"} <= set(spec["paths"])
+            "/health", "/search/hybrid"} <= set(spec["paths"])
     assert "OAuth2PasswordBearer" in spec["components"]["securitySchemes"]
     assert "security" not in spec["paths"]["/health"]["get"]
     assert "security" in spec["paths"]["/documents"]["get"]
