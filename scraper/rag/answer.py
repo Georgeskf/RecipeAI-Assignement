@@ -3,11 +3,13 @@
     1. retrieve: hybrid search gives the k best chunks (current versions only); no chunk -> refusal, and the
        LLM is not called at all
     2. prompt (scraper/ai/prompts/answer.txt): the chunks as numbered sources [1]..[k] with title, heading
-       path and URL; the model must use only them, put [n] after every fact, and say "refused" when the
-       sources do not contain the answer
+       path and URL; the model must use only them, put [n] after every fact, list the numbers it used in
+       "sources", and say "refused" when the sources do not contain the answer
     3. generate through the model cache (same question + same sources = the stored answer)
-    4. check the citations: a [n] that points to no retrieved source is removed from the text and counted
-       (dropped_citations); an answer left without any valid citation is not trusted and becomes a refusal
+    4. check the citations: a [n] (in the text or in "sources") that points to no retrieved source is removed
+       and counted (dropped_citations). A small model sometimes lists its sources but forgets the [n] in
+       the text: the valid listed ones are then added at the end. An answer left without any valid
+       citation is not trusted and becomes a refusal
 
 The citations returned are the cited sources only, in order of first use, with the page URL, the version
 and the heading path, so every fact can be traced back to the page it came from.
@@ -88,17 +90,20 @@ def check_citations(text: str, n_sources: int) -> tuple[str, list[int], int]:
     return cleaned, used, dropped
 
 
-def parse_reply(text: str) -> tuple[str, bool]:
-    """(answer, refused) from the model's JSON. Not valid JSON: the raw text is taken as the answer, and the
-    citation check decides whether it can be trusted."""
+def parse_reply(text: str) -> tuple[str, bool, list[int]]:
+    """(answer, refused, listed source numbers) from the model's JSON. Not valid JSON: the raw text is taken
+    as the answer, and the citation check decides whether it can be trusted."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
-        return text.strip(), False
+        return text.strip(), False, []
     if not isinstance(data, dict):
-        return "", True
+        return "", True, []
     answer = data.get("answer")
-    return (answer.strip() if isinstance(answer, str) else ""), bool(data.get("refused"))
+    listed = data.get("sources")
+    numbers = [int(n) for n in listed if isinstance(n, int | str) and str(n).strip().isdigit()] \
+        if isinstance(listed, list) else []
+    return (answer.strip() if isinstance(answer, str) else ""), bool(data.get("refused")), numbers
 
 
 def _source_row(n: int, h: HybridHit) -> dict:
@@ -120,8 +125,14 @@ def answer_question(question: str, hits: Sequence[HybridHit], *, chat: ChatModel
             "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
             "seconds": round(reply.seconds, 2), "cached": reply.cached}
 
-    text, refused = parse_reply(reply.text)
+    text, refused, listed = parse_reply(reply.text)
     text, used, dropped = check_citations(text, len(hits))
+    valid_listed = [n for n in dict.fromkeys(listed) if 1 <= n <= len(hits)]
+    dropped += len(set(listed)) - len(valid_listed)
+    if text and not used and valid_listed:        # sources listed but no [n] in the text: add them
+        text = text.rstrip() + " " + "".join(f"[{n}]" for n in valid_listed)
+        used = valid_listed
+    used += [n for n in valid_listed if n not in used]
     if refused or not text or not used:     # refused, empty, or nothing in it can be traced to a source
         return Answer(REFUSAL, refused=True, dropped_citations=dropped, **meta)
     citations = [Citation(n, hits[n - 1].chunk_id, hits[n - 1].document_id, hits[n - 1].url,

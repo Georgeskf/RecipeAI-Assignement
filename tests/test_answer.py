@@ -22,8 +22,8 @@ HITS = [hit(1, WIKI, ["Hummus", "Ingredients"], "- 3/4 cup (175 g) tahini\n- 1 l
         hit(3, WIKI, ["Hummus", "Procedure"], "Blend everything until smooth.", version=2)]
 
 
-def reply(answer="", refused=False):
-    return FakeChat(json.dumps({"answer": answer, "refused": refused}))
+def reply(answer="", refused=False, sources=None):
+    return FakeChat(json.dumps({"answer": answer, "sources": sources or [], "refused": refused}))
 
 
 # --------------------------------------------------------------------------- pure parts
@@ -40,10 +40,11 @@ def test_citation_order_is_first_use():
 
 
 def test_replies_that_are_not_clean_json():
-    assert parse_reply('{"answer": "Yes [1].", "refused": false}') == ("Yes [1].", False)
-    assert parse_reply('{"refused": true}') == ("", True)
-    assert parse_reply("Plain text [2].") == ("Plain text [2].", False)
-    assert parse_reply("[1, 2]") == ("", True)                     # JSON, but not an object
+    assert parse_reply('{"answer": "Yes [1].", "sources": [1], "refused": false}') == ("Yes [1].", False, [1])
+    assert parse_reply('{"answer": "Yes.", "sources": ["2", "x", 3]}') == ("Yes.", False, [2, 3])
+    assert parse_reply('{"refused": true}') == ("", True, [])
+    assert parse_reply("Plain text [2].") == ("Plain text [2].", False, [])
+    assert parse_reply("[1, 2]") == ("", True, [])                 # JSON, but not an object
 
 
 def test_sources_are_numbered_with_heading_path_and_url():
@@ -79,6 +80,20 @@ def test_a_multi_source_answer_cites_both_pages(cache):
     chat = reply("Wikibooks uses 175 g of tahini [1], the RecipeRadar recipe 4 tablespoons [2].")
     a = answer_question("Compare the tahini in the hummus recipes", HITS, chat=chat, cache=cache)
     assert [c.url for c in a.citations] == [WIKI, RADAR]
+
+
+@pytest.mark.integration
+def test_listed_sources_are_added_when_the_text_has_no_markers(cache):
+    chat = reply("3/4 cup (175 g) tahini", sources=[1, 8])           # the real qwen2.5 reply, plus a bad one
+    a = answer_question("How much tahini goes in hummus?", HITS, chat=chat, cache=cache)
+    assert not a.refused and a.answer == "3/4 cup (175 g) tahini [1]"
+    assert [c.n for c in a.citations] == [1] and a.dropped_citations == 1
+
+
+@pytest.mark.integration
+def test_listed_sources_not_cited_in_the_text_are_still_citations(cache):
+    a = answer_question("Tahini?", HITS, chat=reply("Use 175 g [1].", sources=[1, 2]), cache=cache)
+    assert [c.n for c in a.citations] == [1, 2]
 
 
 @pytest.mark.integration
