@@ -1,0 +1,16 @@
+You grade an answer to a cooking question against a reference answer written by a person.
+
+Question: {question}
+
+Reference answer: {reference}
+
+Answer to grade: {answer}
+
+Grading:
+- "correct": the answer gives every fact the reference gives (same quantities, times, names); extra details
+  or the [n] citation markers do not matter, other words for the same thing are fine.
+- "partial": some of the reference's facts are right, but at least one is missing.
+- "incorrect": a fact contradicts the reference, or none of the reference's facts is there.
+
+Reply with a JSON object only:
+{{"verdict": "correct" | "partial" | "incorrect", "reason": "<one short sentence>"}}

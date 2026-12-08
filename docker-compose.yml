@@ -99,6 +99,7 @@ services:
     <<: *app-image
     environment: *app-env
     ports: ["8000:8000"]      # http://localhost:8000/health and /docs
+    volumes: ["./eval:/app/eval"]   # Phase 2 evaluation: questions in, results out (python -m scraper.eval)
     extra_hosts: &ollama-host ["host.docker.internal:host-gateway"]   # Ollama on the host (also on Linux)
     depends_on: &depends-on-infra
       postgres: { condition: service_healthy }
