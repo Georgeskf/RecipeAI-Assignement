@@ -56,3 +56,68 @@ def test_hits_carry_what_citations_need(db_engine):
     assert hit.url.endswith("Cookbook:Hummus") and hit.version == 1 and hit.heading_path[0] == "Hummus"
     texts = [embedding_text(r.heading_path, r.text) for r in ChunkStore(db_engine).for_document(doc, "sections")]
     assert embedding_text(hit.heading_path, hit.text) in texts
+
+
+# --------------------------------------------------------------------------- the question's vector (a job)
+
+
+@pytest.fixture
+def worker(db_engine, redis_client, monkeypatch):
+    """Run the embed_query job in place of a real ai-worker; `worker.up = False` simulates none running."""
+    from scraper.ai.cache import ModelCache
+    from scraper.ai.fake import FakeEmbeddings
+    from scraper.db.models import EMBED_DIM
+    from scraper.rag import query
+    from scraper.worker import ai_tasks
+
+    embedder = FakeEmbeddings(dim=EMBED_DIM)
+    for module in (query, ai_tasks):
+        monkeypatch.setattr(module, "get_embedding_model", lambda settings: embedder)
+    monkeypatch.setattr(ai_tasks, "ModelCache", lambda: ModelCache(db_engine))
+    monkeypatch.setattr(ai_tasks, "_redis", lambda: redis_client)
+
+    class Worker:
+        up, jobs = True, []
+
+        def publish(self, request_id, text, timeout_s):
+            self.jobs.append(text)
+            if self.up:
+                ai_tasks.embed_query.run(request_id, text)
+
+        def vector(self, question, **kw):
+            return query.query_vector(question, cache=ModelCache(db_engine), redis_client=redis_client,
+                                      publish=self.publish, **kw)
+    w = Worker()
+    w.embedder = embedder
+    return w
+
+
+def test_a_new_question_is_embedded_by_a_job(worker):
+    vector = worker.vector("  how much   tahini? ")
+    assert vector == pytest.approx(worker.embedder.vector("how much tahini?"))
+    assert worker.jobs == ["how much tahini?"]                           # spaces normalized
+
+
+def test_a_question_asked_before_comes_from_the_cache_without_a_job(worker):
+    first = worker.vector("vegan breakfast")
+    worker.up = False                                                    # even with no ai-worker running
+    assert worker.vector("vegan  breakfast") == pytest.approx(first)
+    assert worker.jobs == ["vegan breakfast"]
+
+
+def test_no_worker_means_a_clear_error_after_the_timeout(worker):
+    from scraper.rag.query import QueryEmbeddingError
+    worker.up = False
+    with pytest.raises(QueryEmbeddingError, match="within 1 s"):
+        worker.vector("anything new", timeout_s=1)
+
+
+def test_a_model_error_is_reported_at_once(worker, monkeypatch):
+    from scraper.ai import ModelError
+    from scraper.rag.query import QueryEmbeddingError
+
+    def down(texts, kind="document"):
+        raise ModelError("connection refused", retryable=True)
+    monkeypatch.setattr(worker.embedder, "embed", down)
+    with pytest.raises(QueryEmbeddingError, match="connection refused"):
+        worker.vector("anything new")

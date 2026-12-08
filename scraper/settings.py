@@ -70,6 +70,9 @@ class Settings:
     # Sites whose documents are chunked and indexed for questions (the test sites sim/faults are not)
     rag_sites: str = field(
         default_factory=lambda: _env("RAG_SITES", "wikibooks,eatfresh,reciperadar,editable"))
+    # How long a search request waits for an ai-worker to embed the question (the first call may load the
+    # model into memory). A question asked before is answered from the cache without waiting.
+    query_embed_timeout_s: float = field(default_factory=lambda: float(_env("QUERY_EMBED_TIMEOUT_S", "20")))
 
     @property
     def user_agent(self) -> str:

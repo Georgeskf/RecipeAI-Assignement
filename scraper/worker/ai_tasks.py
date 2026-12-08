@@ -6,6 +6,9 @@
     recipeai.ai.chunk_document  cut one document version into chunks, both schemes (Task 2)
     recipeai.ai.index_document  chunk one document version if needed and embed its chunks (Task 3). Queued
                                 by `rag index` and by the crawl job for every new or changed version.
+    recipeai.ai.embed_query     embed a search question (Task 4). The API waits for the answer on a Redis
+                                list (scraper/rag/query.py); no retry: the person searching is waiting, so an
+                                error is reported at once, and a message older than the wait expires unread.
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
 and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
@@ -111,3 +114,24 @@ def index_document(self, document_id: int) -> dict:
 def publish_index_jobs(document_ids: list[int]) -> None:
     for document_id in document_ids:
         index_document.apply_async(args=[document_id])
+
+
+QUERY_RESULT_KEY = "ai:query:{}"
+QUERY_RESULT_TTL_S = 120
+
+
+def _redis() -> redis.Redis:
+    return redis.Redis.from_url(get_settings().redis_url)
+
+
+@app.task(name="recipeai.ai.embed_query", acks_late=True, reject_on_worker_lost=True)
+def embed_query(request_id: str, text: str) -> None:
+    try:
+        vector = ModelCache().embed(get_embedding_model(get_settings()), [text], kind="query")[0]
+        result = {"vector": vector}
+    except ModelError as exc:
+        log.warning("query embedding failed: %s", exc)
+        result = {"error": str(exc)}
+    r, key = _redis(), QUERY_RESULT_KEY.format(request_id)
+    r.rpush(key, json.dumps(result))
+    r.expire(key, QUERY_RESULT_TTL_S)
