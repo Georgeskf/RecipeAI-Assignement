@@ -1,0 +1,135 @@
+# Ontology of the recipe knowledge graph
+
+This document fixes what the knowledge graph may contain: the **node types**, the **edge types** (and which
+node types each edge may connect), the **identity rules** that decide when two names are the same node, and
+the **provenance** every fact must carry. The extraction (Task 8) and the validator in
+[`scraper/graph/ontology.py`](../scraper/graph/ontology.py) follow it exactly: anything outside these rules
+is rejected, never stored.
+
+## Why a graph
+
+The evaluation (Task 6) showed that plain retrieval fails on **multi-hop** questions (38% correct): the
+second page needed for the answer shares no words with the question. Example: *"African Salad II uses the
+fresh leaves of a Nigerian plant. What is that plant's scientific name?"* The recipe page names **utazi**;
+only the Utazi page gives *Gongronema latifolium*. In the graph this is one hop:
+
+```
+(Recipe) African Salad II --USES--> (Ingredient) utazi {scientific_name: Gongronema latifolium}
+```
+
+## Node types (6)
+
+| Type | What it is | Properties | Examples (from the crawled pages) |
+|---|---|---|---|
+| **Recipe** | a dish with its own page or its own entry on a result page | - (url, site set by the code) | Hummus (Greek), Canjeero (Somali Pancake), Wasabi Avocado Hummus (RecipeRadar), Slow Cooker Lentil Soup (EatFresh) |
+| **Ingredient** | something that goes into a dish: food, spice, prepared product | `scientific_name`, `description` | tahini, self-rising flour, utazi, Ceylon cinnamon, sour cream |
+| **Region** | a country or area, used for cuisines and for where an ingredient comes from | - | Somalia, Greece, Nigeria, Hungary |
+| **Technique** | a way of cooking or preparing | - | bake, ferment, deep-fry, purée |
+| **Equipment** | a tool or appliance | - | food processor, griddle, slow cooker, pie pan |
+| **Diet** | a diet a recipe suits | - | vegan, vegetarian, gluten-free, dairy-free |
+
+## Edge types (10)
+
+| Edge | From → To | Properties | Example (quote from the page) |
+|---|---|---|---|
+| **USES** | Recipe → Ingredient | `quantity`, `unit`, `preparation` | Canjeero → self-rising flour, 1 cup (*"1 cup self-rising flour"*) |
+| **PRODUCES** | Recipe → Ingredient | `quantity`, `unit` | Self-rising Flour (recipe) → self-rising flour, 1 cup (*"Yield 1 cup"*) |
+| **FROM_REGION** | Recipe → Region | - | Canjeero → Somalia (*"Cuisine Somali"*) |
+| **USES_TECHNIQUE** | Recipe → Technique | - | Canjeero → ferment (*"The fermentation step is crucial"*) |
+| **NEEDS_EQUIPMENT** | Recipe → Equipment | - | Canjeero → griddle (*"Griddle or non-stick frying pan"*) |
+| **SUITS_DIET** | Recipe → Diet | - | Slow Cooker Lentil Soup → vegan (*"Diet: Dairy-free, Gluten-free, ..., Vegan"*) |
+| **MADE_FROM** | Ingredient → Ingredient | - | tahini → sesame seed (*"tahini (ground sesame seeds)"*) |
+| **VARIANT_OF** | Ingredient → Ingredient | - | Ceylon cinnamon → cinnamon |
+| **ORIGINATES_IN** | Ingredient → Region | - | paprika → Hungary (*"Hungary is probably the world's leading producer of paprika"*), utazi → Nigeria |
+| **LINKS_TO** | Recipe → Recipe or Ingredient | - | Apple Pie I → Apple Pie II; built from the Phase 1 `links` table, **not** by the LLM (bonus, Task 12) |
+
+Rules for edges:
+
+- An edge may only connect the node types listed for it; `USES` from an Ingredient, for example, is
+  rejected.
+- Every edge carries a **quote**: a short piece of the chunk's text that states it. A quote that is not in
+  the chunk is rejected (the model invented it).
+- Quantities are kept as written (`"¾"`, `"1 1/2"`, `"2½"`), with the unit apart (`"cup"`, `"tbsp"`, `"g"`).
+  When a page gives two units, the first one is kept and the quote holds both.
+- One edge per (source, target, type). The same fact found again in another chunk adds evidence to the
+  same edge, not a new edge.
+
+## Identity rules: when two names are one node
+
+1. **A Recipe is its page.** Its identity is the page URL. On RecipeRadar, where one result page lists 10
+   recipes, it is the recipe's own `source_url`. Two pages called "Hummus" are two nodes; the same recipe
+   seen on two result pages (same source URL) is one node. The LLM never creates other recipes: a recipe it
+   only *mentions* is reached through `LINKS_TO`.
+2. **Every other node is identified by (type, normalized name).** The normalized name is lowercase, has
+   single spaces, and puts the last word in the singular (`"Chickpeas"` → `chickpea`, `"Tomatoes"` →
+   `tomato`), keeping words like hummus, couscous and molasses as they are. The LLM gives the name without
+   quantity or preparation: `"2 cloves Garlic, minced"` → garlic (`preparation: minced`).
+3. **Other names become aliases.** The aliases are stored in `kg_alias` and point to one node: utazi /
+   arokeke, chickpea / garbanzo bean, self-rising flour / self-raising flour, cilantro / coriander leaf.
+   An alias belongs to one node per type.
+4. **Regions are places, not adjectives.** "Somali", "Greek" and "Hungarian" become Somalia, Greece and
+   Hungary.
+5. **Variants and products stay separate.** Ceylon cinnamon is not cinnamon (`VARIANT_OF`), tahini is not
+   sesame seed (`MADE_FROM`), and self-rising flour is not flour (`MADE_FROM`). Merging them would give
+   wrong answers to questions like "which two kinds of cinnamon...".
+6. **The same name in two types is two nodes.** "Ferment" the Technique and a hypothetical ingredient
+   with that name are not merged.
+7. **Merging different names that are not listed as aliases** (spelling variants, "all-purpose flour" vs
+   "plain flour") is entity resolution (Task 9). Merges are decided by rules plus the embeddings and
+   checked by hand on 20 cases.
+
+## Provenance
+
+Every node and every edge has at least one **evidence** row (`kg_evidence`): the chunk, the document
+version, the URL, the quote, the model and the prompt version that produced it. An answer from the graph
+can therefore always cite the page a fact came from, like the RAG answers do. When a page gets a new
+version, the evidence from its old version is removed; an edge with no evidence left is deleted (Task 9).
+
+## Tables (PostgreSQL)
+
+| Table | One row per | Key columns |
+|---|---|---|
+| `kg_node` | node | `type`, `name`, `key` (normalized name, or URL for a Recipe), `properties` (JSON), `page_id` for Recipes; unique (type, key) |
+| `kg_alias` | other name of a node | `node_id`, `type`, `key`, `alias`; unique (type, key) |
+| `kg_edge` | relationship | `source_id`, `target_id`, `type`, `properties` (JSON); unique (source, target, type); indexed on both ends for `WITH RECURSIVE` traversal |
+| `kg_evidence` | fact found in a chunk | `node_id` or `edge_id` (exactly one), `chunk_id`, `document_id`, `version`, `url`, `quote`, `model`, `prompt_version` |
+
+Deleting a chunk or a document version deletes its evidence (cascade).
+
+## Extraction format (what the LLM returns for one chunk)
+
+```json
+{
+  "nodes": [
+    {"id": "r", "type": "Recipe", "name": "Canjeero (Somali Pancake)"},
+    {"id": "n1", "type": "Ingredient", "name": "self-rising flour", "aliases": ["self-raising flour"]},
+    {"id": "n2", "type": "Equipment", "name": "griddle"}
+  ],
+  "edges": [
+    {"source": "r", "target": "n1", "type": "USES", "properties": {"quantity": "1", "unit": "cup"},
+     "quote": "1 cup self-rising flour"},
+    {"source": "r", "target": "n2", "type": "NEEDS_EQUIPMENT", "quote": "Griddle or non-stick frying pan"}
+  ]
+}
+```
+
+`id`s are local to one reply. A Recipe node must be the recipe the chunk is about (its name is given to the
+model). A node's `properties` need a `quote` too. The validator keeps the valid items, drops the invalid
+ones with a reason (unknown type, wrong endpoint types, unknown property, unknown node id, quote not in the
+chunk, other recipe), and counts them.
+
+## The multi-hop questions of the evaluation, as paths
+
+Every multi-hop question of [`eval/questions.json`](../eval/questions.json) is one or two hops in this
+ontology:
+
+| Question | Path |
+|---|---|
+| h01 Canjeero: baking powder in its special flour | Canjeero -USES-> self-rising flour <-PRODUCES- Self-rising Flour (recipe) -USES-> baking powder {1½ tsp} |
+| h02 African Salad II: scientific name of the plant | African Salad II -USES-> utazi {scientific_name} |
+| h03 Basic Chai: two varieties of the bark spice | Basic Chai -USES-> cinnamon <-VARIANT_OF- Ceylon cinnamon, cassia |
+| h04 Baba Ganoush: country of the red spice | Baba Ganoush -USES-> paprika -ORIGINATES_IN-> Hungary |
+| h05 8 Desserts in 1 Pan: spices of the blend | 8 Desserts in 1 Pan -USES-> mixed spice -MADE_FROM-> allspice, cinnamon, nutmeg |
+| h06 Atama Soup: scientific name of the palm fruit | Atama Soup -USES-> palm fruit {scientific_name} |
+| h07 Apple Pie I: apples in the linked recipe | Apple Pie I -LINKS_TO-> Apple Pie II -USES-> McIntosh apple {4} |
+| h08 Artichoke Dip: bacteria of the dairy product | Artichoke Dip with Parmesan -USES-> sour cream {description: cream fermented with lactic-acid bacteria} |
