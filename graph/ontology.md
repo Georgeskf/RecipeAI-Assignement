@@ -98,11 +98,14 @@ Deleting a chunk or a document version deletes its evidence (cascade).
 
 ## Extraction format (what the LLM returns for one chunk)
 
+Prompt: [`scraper/ai/prompts/extract.txt`](../scraper/ai/prompts/extract.txt). The model is told which
+recipe the chunk is about; that recipe is **node `"r"`, added by the code**, so the model cannot leave it
+out or misname it, and it can create no other Recipe.
+
 ```json
 {
   "nodes": [
-    {"id": "r", "type": "Recipe", "name": "Canjeero (Somali Pancake)"},
-    {"id": "n1", "type": "Ingredient", "name": "self-rising flour", "aliases": ["self-raising flour"]},
+    {"id": "n1", "type": "Ingredient", "name": "self-rising flour"},
     {"id": "n2", "type": "Equipment", "name": "griddle"}
   ],
   "edges": [
@@ -113,10 +116,44 @@ Deleting a chunk or a document version deletes its evidence (cascade).
 }
 ```
 
-`id`s are local to one reply. A Recipe node must be the recipe the chunk is about (its name is given to the
-model). A node's `properties` need a `quote` too. The validator keeps the valid items, drops the invalid
-ones with a reason (unknown type, wrong endpoint types, unknown property, unknown node id, quote not in the
-chunk, other recipe), and counts them.
+The validator (`validate_extraction`) keeps what follows the rules and lists everything it drops with a
+reason:
+
+| Dropped whole | Dropped alone (the node or edge is kept) |
+|---|---|
+| unknown node or edge type; an edge between the wrong node types (`USES` from an Ingredient) | a property the type does not have (`quantity` on an Ingredient: it belongs to the `USES` edge) |
+| an edge whose quote is not in the chunk (invented) | a property whose value is not in the chunk and has no quote from it; a description shorter than 4 words ("diced") |
+| an edge to a node id that does not exist; a duplicate edge | an alias with digits or over 4 words (an ingredient line) or a more / less specific name ("self-rising flour" is not "flour") |
+| a Recipe other than the chunk's own | the ingredient's own name inside `unit` / `preparation` ("clove Garlic" → "clove"); a `unit` that is not a measure becomes the preparation ("diced", "Small, diced") |
+
+Small models often put properties next to the fields (`{"name": "paprika", "description": ...}`); a known
+property is moved into `properties` instead of losing the node and every edge to it. Quotes are compared
+on letters and digits only, so `"Cuisine Somali"` matches the table text `"Cuisine | Somali"`.
+
+## Trial on real chunks
+
+`qwen2.5:7b-instruct`, the prompt above, 8 chunks of the three sites (Canjeero ingredients and infobox,
+the Utazi and Paprika ingredient pages, the Self-rising Flour recipe, a RecipeRadar hummus, an EatFresh
+lentil soup's diet line and ingredients): **51 nodes and 39 edges kept**. What it showed:
+
+- **Kept well:** ingredient lists with quantities (`Wasabi Avocado Hummus -USES-> tahini {5 1⁄2
+  Tablespoons}`), equipment, EatFresh diets (`-SUITS_DIET-> vegan`), the facts the multi-hop questions need:
+  `utazi {scientific_name: Gongronema latifolium, alias arokeke}` and `paprika -ORIGINATES_IN-> Hungary`.
+- **Caught by the validator:** invented recipes on an ingredient page ("Chicken Paprikash"), wrong edge
+  directions (`PRODUCES` from an ingredient to the recipe), an invented edge type (`USE_TECHNIQUE`), edges
+  to nodes the model never listed, quantities written on the ingredient node (dropped there, kept on the
+  edge).
+- **Before the fixes above,** the first two versions of the prompt and validator lost the Utazi and
+  Paprika nodes whole (a property with no quote, a description next to the fields) and with them every
+  edge: exactly the multi-hop facts. That is why a bad detail now drops only itself.
+- **Still weak, for Task 8:** results vary between runs. For the Canjeero infobox (`Cuisine | Somali`)
+  one run gave `-FROM_REGION-> Somali` (the adjective, not the country: entity resolution maps it, Task 9),
+  the others no region at all; the Self-rising Flour recipe once came back as `MADE_FROM` edges from the
+  recipe (rejected, so its baking powder was lost).
+- **Time:** 3–60 s per chunk (long ingredient lists are slow: every edge is written out with its quote).
+  The current pages have about 7,000 chunks in the `sections` scheme (Wikibooks 3,010, EatFresh 2,748,
+  RecipeRadar 1,200), which would take more than a day on one local model. Task 8 therefore skips chunks
+  with nothing for the graph (navigation, references, category lists) and extracts only from `sections`.
 
 ## The multi-hop questions of the evaluation, as paths
 

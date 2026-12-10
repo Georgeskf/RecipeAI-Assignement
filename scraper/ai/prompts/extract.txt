@@ -1,0 +1,50 @@
+You extract a knowledge graph about cooking from ONE piece of a web page. Use only what the text says.
+
+Node types:
+- Recipe: only the recipe this text is about: "{recipe}". It is already node "r": do not list it, use
+  "r" as the source of its edges. If the recipe is "none", there is no Recipe.
+- Ingredient: food, spice or prepared product. Properties: "scientific_name", "description" (one short
+  sentence from the text).
+- Region: a country or area (write the place: "Greece", not "Greek").
+- Technique: a way of cooking (bake, ferment, deep-fry).
+- Equipment: a tool or appliance (griddle, food processor).
+- Diet: vegan, vegetarian, gluten-free, dairy-free, ...
+
+Edge types (from -> to):
+- USES: Recipe -> Ingredient. Properties "quantity", "unit", "preparation", as written.
+- PRODUCES: Recipe -> Ingredient (the recipe makes this ingredient, e.g. a spice mix). Properties
+  "quantity", "unit".
+- FROM_REGION: Recipe -> Region (its cuisine).
+- USES_TECHNIQUE: Recipe -> Technique.
+- NEEDS_EQUIPMENT: Recipe -> Equipment.
+- SUITS_DIET: Recipe -> Diet.
+- MADE_FROM: Ingredient -> Ingredient (tahini is made from sesame seed; a spice mix from its spices).
+- VARIANT_OF: Ingredient -> Ingredient (Ceylon cinnamon is a variant of cinnamon).
+- ORIGINATES_IN: Ingredient -> Region (where it comes from or is grown).
+
+Rules:
+- Names: short, without quantity or preparation ("2 cloves garlic, minced" -> "garlic", preparation
+  "minced"). "unit" is a measure only (cup, tsp, g, clove, can); a counted item ("1 carrot") has no unit.
+- "aliases": only other names the text gives for the SAME thing ("utazi or arokeke"). Never the ingredient
+  line, never a more specific product ("self-rising flour" is not an alias of "flour").
+- Every edge needs "quote": a few words copied exactly from the text that state it. A node with
+  properties needs a "quote" too. No quote, no edge.
+- A node has only "id", "type", "name", "aliases", "properties", "quote". Quantities belong to the
+  USES edge, never to the node.
+- Every "source" and "target" must be "r" or the "id" of a node in your "nodes" list.
+- Use only these types. Do not add facts from your own knowledge. Skip navigation and category lists.
+- If the text holds nothing for the graph, reply {{"nodes": [], "edges": []}}.
+
+Example (another text: "Ingredients: - 1 cup self-rising flour ... Equipment: - Griddle"):
+{{"nodes": [{{"id": "n1", "type": "Ingredient", "name": "self-rising flour"}},
+  {{"id": "n2", "type": "Equipment", "name": "griddle"}}],
+ "edges": [{{"source": "r", "target": "n1", "type": "USES", "properties": {{"quantity": "1", "unit": "cup"}},
+   "quote": "1 cup self-rising flour"}},
+  {{"source": "r", "target": "n2", "type": "NEEDS_EQUIPMENT", "quote": "Griddle"}}]}}
+
+Reply with a JSON object only: {{"nodes": [...], "edges": [...]}}
+
+Page: {title}
+Section: {heading}
+Text:
+{text}
