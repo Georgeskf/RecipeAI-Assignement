@@ -11,6 +11,8 @@
                                 error is reported at once, and a message older than the wait expires unread.
     recipeai.ai.answer          answer one stored question with cited sources (Task 5, scraper/rag/asks.py),
                                 then push "done" to the Redis list ai:ask:{id} that POST /ask waits on.
+    recipeai.ai.judge           grade an answer against a reference answer (Task 6 evaluation); the verdict
+                                goes to the Redis list ai:judge:{id}.
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
 and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
@@ -180,3 +182,25 @@ def answer(self, ask_id: str) -> dict:
 def publish_answer_jobs(ask_ids: list[str]) -> None:
     for ask_id in ask_ids:
         answer.apply_async(args=[ask_id])
+
+
+JUDGE_RESULT_KEY = "ai:judge:{}"
+
+
+@app.task(bind=True, name="recipeai.ai.judge", acks_late=True, reject_on_worker_lost=True, max_retries=None)
+def judge(self, request_id: str, question: str, reference: str, answer_text: str) -> dict:
+    """LLM-as-judge for the evaluation. Retryable errors are retried; the evaluation waits for the reply."""
+    prompt = load_prompt("judge")
+    try:
+        text = prompt.render(question=question, reference=reference, answer=answer_text)
+        reply = ModelCache().generate(get_chat_model(get_settings()), text,
+                                      prompt_version=prompt.version, json=True)
+        result = {"text": reply.text, "prompt_version": prompt.version}
+    except ModelError as exc:
+        if exc.retryable and self.request.retries < MAX_RETRIES:
+            retry_model_error(self, exc)
+        result = {"error": str(exc)}
+    r, key = _redis(), JUDGE_RESULT_KEY.format(request_id)
+    r.rpush(key, json.dumps(result))
+    r.expire(key, QUERY_RESULT_TTL_S)
+    return result

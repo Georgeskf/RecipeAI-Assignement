@@ -32,7 +32,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 3. Embeddings, vector store and re-indexing (`rag index`, `rag search`) | ✅ done |
 | 4. Hybrid search: keyword + vector with RRF (`GET /search/hybrid`) | ✅ done |
 | 5. Cited answers, refusals (`POST /ask`, `GET /ask/{id}`) | ✅ done |
-| 6. Evaluation (30 questions) | planned |
+| 6. Evaluation: 30 questions, Recall@5, LLM judge + hand check | ✅ done |
 | 7. Ontology | planned |
 | 8. Graph extraction | planned |
 | 9. Entity resolution and updates | planned |
@@ -631,6 +631,83 @@ answered (`GET /ask/{id}` → `done`). Weak points seen: an extra citation that 
 answer), and a partial answer when a fact is missing from the sources (the temperature). The evaluation
 (Task 6) measures correctness and refusals over 30 questions.
 
+## Phase 2: evaluation (Task 6)
+
+[`eval/questions.json`](eval/questions.json) holds **30 questions** with a reference answer and the source
+pages that contain it, all checked by hand against the crawled pages:
+
+| Kind | Count | Example |
+|---|---|---|
+| single fact | 10 | How much tahini goes into the Greek hummus recipe? |
+| multi-source (two pages, often two sites) | 6 | Tahini in the Wikibooks Greek hummus vs Thick and Creamy Hummus on RecipeRadar? |
+| multi-hop (recipe page → linked ingredient page) | 8 | African Salad II uses the leaves of a Nigerian plant: what is its scientific name? |
+| listing | 2 | Which dipping sauces are suggested for pork gyoza? |
+| unanswerable (must be refused) | 4 | What wine should I serve with hummus? |
+
+```bash
+docker compose exec api python -m scraper.evaluation run         # retrieval + answers + grading (~3 min)
+docker compose exec api python -m scraper.evaluation retrieval   # retrieval only, no LLM
+```
+
+**How it is measured** (`scraper/evaluation.py`):
+
+- **Retrieval, Recall@5:** for every answerable question, the share of its source pages found among the
+  5 best chunks; for keyword, vector and hybrid search, each on both chunking schemes (Task 2).
+- **Answers:** every question goes through the real answer job (`POST /ask` path, hybrid search, sections,
+  6 sources). Grading: an unanswerable question is correct only if refused; a refused answerable question
+  is wrong (a *false refusal*); the rest is graded against the reference by an **LLM judge**
+  (`prompts/judge.txt`, also run as a job on the ai-workers): correct = 1, partial = 0.5, incorrect = 0.
+- **Hand check:** 10 judged answers are read again by a person
+  ([`eval/results/hand_check.md`](eval/results/hand_check.md)) to see how far the judge can be trusted.
+
+**Results** (qwen2.5:7b-instruct + bge-m3, full report in [`eval/results/summary.md`](eval/results/summary.md)):
+
+| Recall@5 | single fact | multi-source | multi-hop | listing | all |
+|---|---|---|---|---|---|
+| keyword / sections | 40% | 50% | 19% | 50% | 36% |
+| vector / sections | 100% | 100% | 69% | 100% | 90% |
+| hybrid / sections | 100% | 92% | 62% | 100% | 86% |
+| keyword / windows | 70% | 50% | 31% | 50% | 52% |
+| vector / windows | 100% | 100% | 75% | 100% | **92%** |
+| hybrid / windows | 100% | 92% | 69% | 100% | 88% |
+
+| Answers | Questions | Correct | Score | Refused | False refusals |
+|---|---|---|---|---|---|
+| single fact | 10 | 9 | 90% | 0 | 0 |
+| multi-source | 6 | 3 | 50% | 1 | 1 |
+| multi-hop | 8 | 3 | 38% | 4 | 4 |
+| listing | 2 | 2 | 100% | 0 | 0 |
+| unanswerable | 4 | 2 | 50% | 2 | – |
+| **all** | 30 | 19 | **63%** | 7 | 5 |
+
+7.7 s of LLM time per answer, about 1,600 tokens in and 45 out, 0 citations dropped, $0.
+
+**What the numbers say:**
+
+- **Keyword search alone is weak** (36%): the questions use other words than the pages ("how much rice"
+  vs "risotto rice"), and long category lists push the right chunk down. Vector search finds almost every
+  single-fact source; hybrid is slightly below vector here because the keyword list adds noise, but it
+  helps for exact names (Task 4).
+- **Windows beat sections a little** (88–92% vs 86–90%): a long section is one diluted vector, while
+  overlapping windows give a small, focused chunk for each fact.
+- **Multi-hop is the weak spot** (62–75% recall, 38% correct): the second page (e.g. the Utazi page for
+  African Salad II) shares no words with the question, so it is rarely retrieved; the model then refuses
+  (4 false refusals) or guesses (the mixed-spice answer listed coriander and cumin). This is what the
+  knowledge graph (Tasks 7–10) should fix: follow the link from the recipe to the ingredient.
+- **Refusals:** 2 of 4 unanswerable questions were refused. The saffron price question got an off-topic
+  answer, and the gochujang shelf-life question got "Refrigerate any leftover portions", which is cited but
+  does not answer the question.
+- **Mixed sources:** for the risotto question the model took "355 ml Arborio rice" from a RecipeRadar page
+  and gave it as the Wikibooks figure. Both pages were cited, so the citation check cannot catch this kind
+  of error.
+- **The judge agrees with the hand grade on 8 of 10 answers.** It was too strict once (Apple Pie I: the
+  page itself says 2½ cups in the list and ½ cup in the method) and too lenient once (named the spice but not
+  its two varieties). The judge's numbers are a good guide, not exact.
+
+Two questions were corrected after the first run, and the change is kept in Git: s03 now says "the
+Wikibooks basic risotto recipe" (several sites have one), and the m02 reference accepts both sugar
+figures of the self-contradicting Apple Pie I page. The totals did not change.
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -722,7 +799,10 @@ ui/                       web UI (React + TypeScript + Vite): src/pages (Login, 
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
 scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks and vectors in
                           PostgreSQL), indexing.py (chunk + embed one version), vector.py, keyword.py,
-                          query.py (question vector via an ai-worker job), hybrid.py (RRF fusion)
+                          query.py (question vector via an ai-worker job), hybrid.py (RRF fusion),
+                          answer.py (prompt, citation check, refusal), asks.py (stored questions, answer job)
+scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules + LLM judge, reports
+eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
 tests/                    unit tests and saved HTML / robots.txt fixtures
