@@ -1,0 +1,151 @@
+"""Graph extraction (Phase 2, Task 8): which chunks are sent to the model and about which recipe, and the
+extraction of a document with the fake chat model (saved, resumed, bad JSON recorded)."""
+
+import json
+
+import pytest
+from sqlalchemy import func, select
+
+from scraper.ai.cache import ModelCache
+from scraper.ai.fake import FakeChat
+from scraper.db.models import ChunkRow, Document, KgEdge, KgExtraction, KgNode
+from scraper.db.session import session_scope
+from scraper.graph.extract import extract_document, page_kind, target, to_extract
+from scraper.graph.store import ChunkInfo, GraphStore
+from tests.test_chunk_store import add_page
+
+WB = "https://en.wikibooks.org/wiki/Cookbook:"
+
+
+def chunk(site="wikibooks", title="Cookbook:Canjeero", path=("Canjeero", "Ingredients"), fields=None,
+          n_tokens=40, source_url=None, url=WB + "Canjeero"):
+    return ChunkInfo(id=1, document_id=1, page_id=7, site_id=site, url=url, version=1,
+                     heading_path=list(path), text="1 cup self-rising flour", n_tokens=n_tokens,
+                     source_url=source_url, title=title,
+                     fields={"ingredients": ["1 cup flour"]} if fields is None else fields)
+
+
+# ---------------------------------------------------------------- which chunks, which recipe
+
+def test_wikibooks_page_kinds():
+    assert page_kind("wikibooks", "Cookbook:Canjeero", {"ingredients": ["flour"]}) == "recipe"
+    assert page_kind("wikibooks", "Cookbook:Bread", {"categories": ["Easy recipes"]}) == "recipe"
+    assert page_kind("wikibooks", "Cookbook:Utazi", {"categories": ["Ingredients", "Vegetables"]}) \
+        == "ingredient"
+    assert page_kind("wikibooks", "Cookbook:Griddle", {"categories": ["Cookbook equipment"]}) is None
+    assert page_kind("wikibooks", "Category:Recipes for cake", {"categories": ["Recipes"]}) is None
+    assert page_kind("eatfresh", "Slow Cooker Lentil Soup", {}) == "recipe"
+
+
+def test_a_wikibooks_recipe_chunk_is_about_its_page():
+    goal = target(chunk())
+    assert goal.recipe.name == "Canjeero" and goal.recipe.key == WB + "Canjeero"
+    assert goal.recipe.page_id == 7 and goal.recipe.site_id == "wikibooks"
+
+
+def test_an_ingredient_page_has_no_recipe():
+    goal = target(chunk(title="Cookbook:Utazi", path=("Utazi", "Characteristics"),
+                        fields={"categories": ["Ingredients"]}))
+    assert goal is not None and goal.recipe is None
+
+
+def test_a_reciperadar_chunk_is_about_its_listed_recipe():
+    page = "https://www.reciperadar.com/#search?ingredients=chickpea&page=13"
+    goal = target(chunk(site="reciperadar", title="RecipeRadar: recipes with chickpea, page 13",
+                        path=("RecipeRadar: recipes with chickpea, page 13", "Roasted Red Pepper Hummus"),
+                        source_url="https://tastykitchen.com/roasted-red-pepper-hummus/", url=page))
+    assert goal.recipe.name == "Roasted Red Pepper Hummus"
+    assert goal.recipe.key == "https://tastykitchen.com/roasted-red-pepper-hummus/"
+    intro = chunk(site="reciperadar", title="RecipeRadar", path=("RecipeRadar: recipes with chickpea",),
+                  url=page)
+    assert target(intro) is None
+
+
+@pytest.mark.parametrize("heading", ["References", "See also", "Notes, tips, and variations",
+                                     "Notes, tips and variations", "Chef's Tips", "Recipes", "Gallery"])
+def test_sections_with_nothing_for_the_graph_are_skipped(heading):
+    assert target(chunk(path=("Canjeero", heading))) is None
+
+
+def test_tiny_chunks_and_unused_pages_are_skipped():
+    assert target(chunk(n_tokens=3)) is None
+    assert target(chunk(title="Cookbook:Griddle", fields={"categories": ["Cookbook equipment"]})) is None
+
+
+@pytest.mark.parametrize("heading", ["Ingredients", "Procedure", "Recipe facts", "Directions",
+                                     "What you'll need"])
+def test_recipe_sections_are_kept(heading):
+    assert target(chunk(path=("Canjeero", heading))) is not None
+    assert target(chunk(path=("Canjeero",))) is not None                 # the intro
+
+
+# ---------------------------------------------------------------- extraction with the fake model
+
+TEXT = "- 1 cup self-rising flour\n- 2 eggs"
+REPLY = json.dumps({
+    "nodes": [{"id": "n1", "type": "Ingredient", "name": "self-rising flour"},
+              {"id": "n2", "type": "Ingredient", "name": "egg"}],
+    "edges": [{"source": "r", "target": "n1", "type": "USES", "quote": "1 cup self-rising flour",
+               "properties": {"quantity": "1", "unit": "cup"}},
+              {"source": "r", "target": "n2", "type": "USES", "quote": "2 eggs",
+               "properties": {"quantity": "2"}}]})
+
+
+def add_document(engine, texts):
+    """A Wikibooks recipe page whose current version has one `sections` chunk per text."""
+    doc_id, = add_page(engine, url=WB + "Canjeero")
+    with session_scope(engine) as s:
+        doc = s.get(Document, doc_id)
+        doc.title, doc.fields = "Cookbook:Canjeero", {"ingredients": ["1 cup self-rising flour"]}
+        for i, (heading, text) in enumerate(texts):
+            s.add(ChunkRow(document_id=doc_id, page_id=doc.page_id, site_id="wikibooks", url=doc.url,
+                           version=1, scheme="sections", position=i, heading_path=["Canjeero", heading],
+                           text=text, n_tokens=40, content_hash=f"c{i}"))
+    return doc_id
+
+
+def counts(engine):
+    with session_scope(engine) as s:
+        return [s.scalar(select(func.count()).select_from(t)) for t in (KgNode, KgEdge, KgExtraction)]
+
+
+@pytest.mark.integration
+def test_a_document_is_extracted_then_skipped_on_the_second_run(db_engine):
+    doc = add_document(db_engine, [("Ingredients", TEXT), ("References", "Some book, 1999, page 12.")])
+    chat, store, cache = FakeChat(REPLY), GraphStore(db_engine), ModelCache(db_engine)
+    result = extract_document(doc, store=store, cache=cache, chat=chat)
+    assert (result.chunks, result.skipped, result.nodes, result.edges) == (1, 1, 3, 2)
+    assert len(chat.calls) == 1 and "Canjeero" in chat.calls[0] and TEXT in chat.calls[0]
+    assert counts(db_engine) == [3, 2, 1]
+
+    again = extract_document(doc, store=store, cache=cache, chat=chat)
+    assert (again.chunks, again.already) == (0, 1) and len(chat.calls) == 1
+    assert to_extract(store) == {}
+
+
+@pytest.mark.integration
+def test_a_reply_that_is_not_json_is_recorded_and_not_sent_again(db_engine):
+    doc = add_document(db_engine, [("Ingredients", TEXT)])
+    store = GraphStore(db_engine)
+    assert to_extract(store) == {doc: 1}
+    result = extract_document(doc, store=store, cache=ModelCache(db_engine), chat=FakeChat("Sorry, I can't"))
+    assert result.bad_json == 1
+    with session_scope(db_engine) as s:
+        row = s.scalar(select(KgExtraction))
+    assert row.status == "bad_json" and row.rejected[0]["reason"] == "the reply is not JSON"
+    assert to_extract(store) == {}
+
+
+@pytest.mark.integration
+def test_a_model_error_keeps_the_chunks_already_done(db_engine):
+    from scraper.ai import ModelError
+    doc = add_document(db_engine, [("Ingredients", TEXT), ("Procedure", "Fry the batter in a wok.")])
+
+    def answer(prompt):
+        if "in a wok" in prompt:
+            raise ModelError("connection refused", retryable=True)
+        return REPLY
+    store = GraphStore(db_engine)
+    with pytest.raises(ModelError):
+        extract_document(doc, store=store, cache=ModelCache(db_engine), chat=FakeChat(answer))
+    assert to_extract(store) == {doc: 1}                         # the first chunk is saved, one to go
