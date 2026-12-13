@@ -68,6 +68,13 @@ Phase 2, Task 7: the knowledge graph (rules in graph/ontology.md, checks in scra
                       properties (quantity, unit); indexed on both ends for WITH RECURSIVE traversal.
   kg_evidence         where each node or edge was found: chunk, document version, URL, the quote, model and
                       prompt version. Deleting a chunk or a document version deletes its evidence.
+
+Phase 2, Task 8: graph extraction (scraper/graph/extract.py, scraper/graph/store.py)
+
+  kg_extraction       one row per chunk the LLM extracted from: prompt version, model, status (ok or
+                      bad_json), how many nodes and edges were kept, what the validator dropped and why,
+                      seconds and tokens. A chunk with a row for the current prompt is not sent again, so a
+                      stopped run resumes where it was.
 """
 
 from __future__ import annotations
@@ -434,4 +441,25 @@ class KgEvidence(Base):
     quote: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str | None] = mapped_column(String(128))
     prompt_version: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KgExtraction(Base):
+    __tablename__ = "kg_extraction"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    chunk_id: Mapped[int] = mapped_column(ForeignKey("chunks.id", ondelete="CASCADE"), unique=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    site_id: Mapped[str] = mapped_column(String(64), index=True)
+    prompt_version: Mapped[str] = mapped_column(String(80))
+    model: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16))             # ok | bad_json
+    n_nodes: Mapped[int] = mapped_column(Integer, default=0)
+    n_edges: Mapped[int] = mapped_column(Integer, default=0)
+    n_rejected: Mapped[int] = mapped_column(Integer, default=0)
+    rejected: Mapped[list] = mapped_column(JSONB, default=list)    # [{"item": ..., "reason": ...}]
+    seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
