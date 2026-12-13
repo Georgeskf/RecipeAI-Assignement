@@ -13,12 +13,13 @@
                                 then push "done" to the Redis list ai:ask:{id} that POST /ask waits on.
     recipeai.ai.judge           grade an answer against a reference answer (Task 6 evaluation); the verdict
                                 goes to the Redis list ai:judge:{id}.
+    recipeai.ai.extract_document  extract the knowledge graph from the chunks of one document version
+                                (Task 8, scraper/graph/extract.py). Queued by `graph extract`.
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
 and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
 in a way a retry cannot fix) goes to the same dead-letter queue as the crawl jobs, where an admin can send
-it back (`dlq retry ID`, the API or the dashboard). Answer jobs work the same way. Later tasks add the
-graph-extraction jobs here.
+it back (`dlq retry ID`, the API or the dashboard). Answer and graph-extraction jobs work the same way.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ from ..ai import ModelError, get_chat_model, get_embedding_model
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
+from ..graph.extract import extract_document as run_extraction
+from ..graph.store import GraphStore
 from ..jobs import CrawlStore
 from ..rag import indexing
 from ..rag.asks import AskStore, run_ask
@@ -204,3 +207,32 @@ def judge(self, request_id: str, question: str, reference: str, answer_text: str
     r.rpush(key, json.dumps(result))
     r.expire(key, QUERY_RESULT_TTL_S)
     return result
+
+
+@app.task(bind=True, name="recipeai.ai.extract_document", acks_late=True, reject_on_worker_lost=True,
+          max_retries=None)
+def extract_document(self, document_id: int) -> dict:
+    """Idempotent: chunks already extracted with the current prompt are skipped, so a retried or
+    redelivered job continues with the chunks that are left."""
+    try:
+        result = run_extraction(document_id, store=GraphStore(), cache=ModelCache(),
+                                chat=get_chat_model(get_settings()))
+    except ModelError as exc:
+        if exc.retryable and self.request.retries < MAX_RETRIES:
+            retry_model_error(self, exc)
+        CrawlStore().model_job_failed("extract", document_id, str(exc), attempts=self.request.retries + 1,
+                                      http_status=exc.status)
+        log.error("document %s: graph extraction failed after %d attempts, sent to the dead-letter queue: %s",
+                  document_id, self.request.retries + 1, exc)
+        return {"document_id": document_id, "dead_letter": str(exc)}
+    log.info("document %s: graph from %d chunks (%d skipped, %d done before, %d from the cache): %d nodes, "
+             "%d edges, %d dropped, %d bad JSON, %.1f s", document_id, result.chunks, result.skipped,
+             result.already, result.from_cache, result.nodes, result.edges, result.rejected, result.bad_json,
+             result.seconds)
+    return {"document_id": document_id, "chunks": result.chunks, "nodes": result.nodes,
+            "edges": result.edges, "rejected": result.rejected, "bad_json": result.bad_json}
+
+
+def publish_extract_jobs(document_ids: list[int]) -> None:
+    for document_id in document_ids:
+        extract_document.apply_async(args=[document_id])

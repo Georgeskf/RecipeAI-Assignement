@@ -43,7 +43,7 @@ def start_crawl(site_id: str, mode: str = "full", max_pages: int | None = None,
 
 
 def retry_dead_letter(dead_letter_id: int, store: CrawlStore | None = None) -> bool:
-    from .worker.ai_tasks import publish_answer_jobs, publish_index_jobs
+    from .worker.ai_tasks import publish_answer_jobs, publish_extract_jobs, publish_index_jobs
     from .worker.tasks import publish
 
     job = (store or CrawlStore()).retry_dead_letter(dead_letter_id)
@@ -52,6 +52,8 @@ def retry_dead_letter(dead_letter_id: int, store: CrawlStore | None = None) -> b
     if isinstance(job, ModelJob):          # Phase 2: a failed model job goes back to the ai-workers
         if job.job == "answer":
             publish_answer_jobs([job.ask_id])
+        elif job.job == "extract":
+            publish_extract_jobs([job.document_id])
         else:
             publish_index_jobs([job.document_id])
     else:

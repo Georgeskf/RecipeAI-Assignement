@@ -29,15 +29,15 @@ from .frontier import CrawlJob
 from .urls import url_hash
 
 ACTIVE = ("pending", "running", "retrying")
-MODEL_JOBS = ("index", "answer")   # Phase 2 jobs of the ai-workers that can end in the dead-letter queue
+MODEL_JOBS = ("index", "answer", "extract")   # Phase 2 ai-worker jobs that can end in the dead-letter queue
 FINAL = ("done", "failed")
 
 
 @dataclass(frozen=True)
 class ModelJob:
     """A failed model job sent back from the dead-letter queue: what to queue again."""
-    job: str                         # index | answer
-    document_id: int | None = None   # index: the document version
+    job: str                         # index | answer | extract
+    document_id: int | None = None   # index, extract: the document version
     ask_id: str | None = None        # answer: the question
 
 

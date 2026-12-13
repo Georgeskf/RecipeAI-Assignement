@@ -172,3 +172,68 @@ class GraphStore:
         stmt = stmt.on_conflict_do_update(constraint="uq_kg_edge",
                                           set_={"properties": _merged(properties, KgEdge.properties)})
         return s.scalar(stmt.returning(KgEdge.id))
+
+    # ------------------------------------------------------------------ statistics and lookup
+
+    def stats(self) -> dict[str, Any]:
+        """Extraction progress per site, nodes and edges per type, the most common reasons for a drop."""
+        e = KgExtraction
+        with session_scope(self.engine) as s:
+            per_site = s.execute(
+                select(e.site_id, func.count(), func.count().filter(e.status == "bad_json"),
+                       func.sum(e.n_nodes), func.sum(e.n_edges), func.sum(e.n_rejected), func.sum(e.seconds),
+                       func.sum(e.input_tokens), func.sum(e.output_tokens), func.count().filter(e.cached))
+                .group_by(e.site_id).order_by(e.site_id)).all()
+            nodes = s.execute(select(KgNode.type, func.count()).group_by(KgNode.type)
+                              .order_by(func.count().desc())).all()
+            edges = s.execute(select(KgEdge.type, func.count()).group_by(KgEdge.type)
+                              .order_by(func.count().desc())).all()
+            reason = func.jsonb_array_elements(e.rejected).table_valued("value").alias("r")
+            reasons = s.execute(
+                select(reason.c.value.op("->>")("reason").label("why"), func.count())
+                .select_from(e).join(reason, literal(True)).group_by("why")
+                .order_by(func.count().desc()).limit(12)).all()
+            aliases = s.scalar(select(func.count()).select_from(KgAlias))
+            evidence = s.scalar(select(func.count()).select_from(KgEvidence))
+        return {"sites": [dict(zip(("site", "chunks", "bad_json", "nodes", "edges", "rejected", "seconds",
+                                    "input_tokens", "output_tokens", "cached"), row, strict=True))
+                          for row in per_site],
+                "nodes": dict(nodes), "edges": dict(edges), "aliases": aliases, "evidence": evidence,
+                "reasons": [(why, n) for why, n in reasons]}
+
+    def find(self, name: str, limit: int = 5) -> list[dict[str, Any]]:
+        """Nodes with this name (or alias), each with its edges both ways and where they were found."""
+        key = normalize_name(name)
+        with session_scope(self.engine) as s:
+            ids = list(s.scalars(select(KgNode.id).where(
+                (KgNode.key == key) | KgNode.name.ilike(name)
+                | KgNode.id.in_(select(KgAlias.node_id).where(KgAlias.key == key))).limit(limit)))
+            out = []
+            for node in s.scalars(select(KgNode).where(KgNode.id.in_(ids)).order_by(KgNode.type)):
+                aliases = list(s.scalars(select(KgAlias.alias).where(KgAlias.node_id == node.id)))
+                links = []
+                for edge, other, outgoing in self._edges_of(s, node.id):
+                    urls = list(s.scalars(select(KgEvidence.url).distinct()
+                                          .where(KgEvidence.edge_id == edge.id)))
+                    links.append({"type": edge.type, "out": outgoing, "other": f"{other.type}:{other.name}",
+                                  "properties": edge.properties, "urls": urls})
+                out.append({"id": node.id, "type": node.type, "name": node.name, "key": node.key,
+                            "properties": node.properties, "aliases": aliases, "edges": links})
+            return out
+
+    @staticmethod
+    def _edges_of(s: Session, node_id: int, limit: int = 40):
+        other = KgNode.__table__.alias("other")
+        for outgoing, mine, theirs in ((True, KgEdge.source_id, KgEdge.target_id),
+                                       (False, KgEdge.target_id, KgEdge.source_id)):
+            rows = s.execute(select(KgEdge, other.c.type, other.c.name)
+                             .join(other, other.c.id == theirs).where(mine == node_id)
+                             .order_by(KgEdge.type, other.c.name).limit(limit))
+            for edge, type_, name in rows:
+                yield edge, _Named(type_, name), outgoing
+
+
+@dataclass
+class _Named:
+    type: str
+    name: str

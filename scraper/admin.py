@@ -15,6 +15,10 @@
                                                    Phase 2: the best chunks (hybrid search, like the API)
     python -m scraper.admin rag ask "question" [--site S] [-k 6]
                                                    Phase 2: an answer with cited sources (ai-worker job)
+    python -m scraper.admin graph extract [--site S] [--doc ID ...] [--limit N]
+                                                   Phase 2: queue graph extraction of the chunks still to do
+    python -m scraper.admin graph stats            Phase 2: extraction progress, nodes and edges per type
+    python -m scraper.admin graph node "utazi"     Phase 2: a node, its aliases and edges, with their pages
 """
 
 from __future__ import annotations
@@ -180,6 +184,60 @@ def rag_ask(question: str, site: str | None, k: int | None, timeout_s: float = 3
     return 0
 
 
+def graph_extract(site: str | None, docs: list[int] | None, limit: int | None) -> None:
+    from .graph.extract import to_extract
+    from .graph.store import GraphStore
+    from .worker.ai_tasks import publish_extract_jobs
+
+    todo = to_extract(GraphStore(), sites=[site] if site else None, document_ids=docs)
+    ids = sorted(todo)[:limit] if limit else sorted(todo)
+    publish_extract_jobs(ids)
+    print(f"queued {len(ids)} documents ({sum(todo[i] for i in ids)} chunks) for graph extraction "
+          f"(queue 'ai'); follow with: graph stats")
+
+
+def graph_stats() -> None:
+    from .graph.extract import to_extract
+    from .graph.store import GraphStore
+
+    store = GraphStore()
+    stats, todo = store.stats(), to_extract(store)
+    print(f"{'site':<12} {'chunks':>7} {'bad JSON':>8} {'nodes':>7} {'edges':>7} {'dropped':>7} "
+          f"{'s/chunk':>7} {'tokens in':>10} {'tokens out':>10}")
+    for r in stats["sites"]:
+        print(f"{r['site']:<12} {r['chunks']:>7} {r['bad_json']:>8} {r['nodes']:>7} {r['edges']:>7} "
+              f"{r['rejected']:>7} {r['seconds'] / max(r['chunks'] - r['cached'], 1):>7.1f} "
+              f"{r['input_tokens']:>10} {r['output_tokens']:>10}")
+    print(f"still to do: {sum(todo.values())} chunks in {len(todo)} documents")
+    print("nodes:", ", ".join(f"{t} {n}" for t, n in stats["nodes"].items()) or "-",
+          f"(aliases {stats['aliases']})")
+    print("edges:", ", ".join(f"{t} {n}" for t, n in stats["edges"].items()) or "-",
+          f"(evidence rows {stats['evidence']})")
+    if stats["reasons"]:
+        print("most common reasons for a drop:")
+        for why, n in stats["reasons"]:
+            print(f"  {n:>6}  {why}")
+
+
+def graph_node(name: str) -> int:
+    from .graph.store import GraphStore
+
+    nodes = GraphStore().find(name)
+    for node in nodes:
+        extra = f"  {node['properties']}" if node["properties"] else ""
+        aliases = f"  aliases: {', '.join(node['aliases'])}" if node["aliases"] else ""
+        print(f"{node['type']}: {node['name']}  (#{node['id']}, key {node['key']}){extra}{aliases}")
+        for e in node["edges"]:
+            arrow = f"-{e['type']}->" if e["out"] else f"<-{e['type']}-"
+            props = f" {e['properties']}" if e["properties"] else ""
+            print(f"  {arrow} {e['other']}{props}")
+            for url in e["urls"][:2]:
+                print(f"        {url}")
+    if not nodes:
+        print(f"no node named {name!r}")
+    return 0 if nodes else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scraper.admin")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -216,7 +274,24 @@ def main(argv: list[str] | None = None) -> int:
     ask.add_argument("question")
     ask.add_argument("--site")
     ask.add_argument("-k", type=int)
+    graph = sub.add_parser("graph", help="Phase 2 knowledge graph").add_subparsers(dest="action",
+                                                                                   required=True)
+    extract = graph.add_parser("extract")
+    extract.add_argument("--site")
+    extract.add_argument("--doc", type=int, nargs="+", help="only these document ids")
+    extract.add_argument("--limit", type=int, help="at most N documents")
+    graph.add_parser("stats")
+    graph.add_parser("node").add_argument("name")
     args = parser.parse_args(argv)
+
+    if args.cmd == "graph":
+        if args.action == "node":
+            return graph_node(args.name)
+        if args.action == "extract":
+            graph_extract(args.site, args.doc, args.limit)
+        else:
+            graph_stats()
+        return 0
 
     if args.cmd == "rag" and args.action == "ask":
         return rag_ask(args.question, args.site, args.k)

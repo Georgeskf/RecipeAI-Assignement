@@ -149,3 +149,83 @@ def test_a_model_error_keeps_the_chunks_already_done(db_engine):
     with pytest.raises(ModelError):
         extract_document(doc, store=store, cache=ModelCache(db_engine), chat=FakeChat(answer))
     assert to_extract(store) == {doc: 1}                         # the first chunk is saved, one to go
+
+
+# ---------------------------------------------------------------- the ai-worker job
+
+class RetryRequested(Exception):
+    pass
+
+
+@pytest.fixture
+def job(db_engine, monkeypatch):
+    """Run the extract job with a given chat model and number of earlier tries; retries are recorded."""
+    from scraper.jobs import CrawlStore
+    from scraper.worker import ai_tasks
+    monkeypatch.setattr(ai_tasks, "GraphStore", lambda: GraphStore(db_engine))
+    monkeypatch.setattr(ai_tasks, "ModelCache", lambda: ModelCache(db_engine))
+    monkeypatch.setattr(ai_tasks, "CrawlStore", lambda: CrawlStore(db_engine))
+    countdowns = []
+
+    def fake_retry(countdown=None, exc=None, max_retries=None):
+        countdowns.append(countdown)
+        return RetryRequested()
+    monkeypatch.setattr(ai_tasks.extract_document, "retry", fake_retry)
+
+    def run_job(document_id, chat, retries=0):
+        monkeypatch.setattr(ai_tasks, "get_chat_model", lambda settings: chat)
+        ai_tasks.extract_document.push_request(retries=retries)
+        try:
+            return ai_tasks.extract_document.run(document_id)
+        finally:
+            ai_tasks.extract_document.pop_request()
+    run_job.countdowns = countdowns
+    return run_job
+
+
+def down(prompt):
+    from scraper.ai import ModelError
+    raise ModelError("connection refused", retryable=True)
+
+
+@pytest.mark.integration
+def test_the_job_extracts_a_document(db_engine, job):
+    doc = add_document(db_engine, [("Ingredients", TEXT)])
+    assert job(doc, FakeChat(REPLY)) == {"document_id": doc, "chunks": 1, "nodes": 3, "edges": 2,
+                                         "rejected": 0, "bad_json": 0}
+
+
+@pytest.mark.integration
+def test_the_job_retries_then_goes_to_the_dead_letter_queue_and_comes_back(db_engine, job, monkeypatch):
+    from scraper import control
+    from scraper.jobs import CrawlStore
+    from scraper.worker import ai_tasks
+    doc = add_document(db_engine, [("Ingredients", TEXT)])
+    with pytest.raises(RetryRequested):
+        job(doc, FakeChat(down))
+    assert len(job.countdowns) == 1
+    assert job(doc, FakeChat(down), retries=ai_tasks.MAX_RETRIES)["dead_letter"] == "connection refused"
+    letter, = CrawlStore(db_engine).dead_letters()
+    assert (letter.job, letter.document_id) == ("extract", doc)
+
+    queued = []
+    monkeypatch.setattr(ai_tasks, "publish_extract_jobs", queued.extend)
+    assert control.retry_dead_letter(letter.id, CrawlStore(db_engine))
+    assert queued == [doc]
+
+
+@pytest.mark.integration
+def test_stats_and_node_lookup(db_engine):
+    doc = add_document(db_engine, [("Ingredients", TEXT)])
+    store = GraphStore(db_engine)
+    extract_document(doc, store=store, cache=ModelCache(db_engine), chat=FakeChat(REPLY))
+    stats = store.stats()
+    site, = stats["sites"]
+    assert (site["site"], site["chunks"], site["nodes"], site["edges"]) == ("wikibooks", 1, 3, 2)
+    assert stats["nodes"] == {"Ingredient": 2, "Recipe": 1} and stats["edges"] == {"USES": 2}
+    assert stats["evidence"] == 5 and stats["reasons"] == []
+    flour, = store.find("Self-rising flour")
+    edge, = flour["edges"]
+    assert (edge["type"], edge["out"], edge["other"]) == ("USES", False, "Recipe:Canjeero")
+    assert edge["properties"] == {"quantity": "1", "unit": "cup"} and edge["urls"] == [WB + "Canjeero"]
+    assert store.find("nothing like this") == []
