@@ -13,7 +13,9 @@ page and the chunk's heading, whether a chunk is extracted and which recipe it i
                   its identity the recipe's own site (source_url). The page intro is skipped.
 
 On every page the sections with nothing for the graph are skipped (references, links, galleries, recipe
-lists, tips, storage, warnings), and chunks under MIN_TOKENS.
+lists, tips, storage, warnings), and chunks under MIN_TOKENS. The cooking steps (Procedure, Directions)
+are skipped too: they are the slowest chunks (about 40 s each) and a trial on 73 chunks showed that they
+mostly repeat the ingredient list (79 of their 96 edges were USES) and gave only 3 techniques.
 """
 
 from __future__ import annotations
@@ -31,9 +33,11 @@ from .store import ChunkInfo, GraphStore, RecipeRef
 MIN_TOKENS = 8
 SKIP_HEADINGS = {
     "references", "see also", "external links", "gallery", "recipes", "chef's tips", "storage tips",
-    "warnings", "safety", "care", "selection and storage", "seasonality", "serving",
+    "warnings", "safety", "care", "selection and storage", "seasonality", "serving", "procedure",
+    "procedures", "steps",
 }
 SKIP_PREFIXES = ("notes", "external link")          # "Notes, tips, and variations" and its spellings
+SKIP_WORDS = ("directions",)          # EatFresh: "Directions", "Slow Cooker Directions 6 hours"
 
 
 @dataclass
@@ -78,7 +82,7 @@ def target(chunk: ChunkInfo) -> Target | None:
                   if kind == "recipe" else None)
         section = path[1] if len(path) > 1 else ""
     section = section.strip().lower()
-    if section in SKIP_HEADINGS or section.startswith(SKIP_PREFIXES):
+    if section in SKIP_HEADINGS or section.startswith(SKIP_PREFIXES) or any(w in section for w in SKIP_WORDS):
         return None
     return Target(recipe)
 

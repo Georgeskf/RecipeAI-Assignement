@@ -62,7 +62,8 @@ def test_a_reciperadar_chunk_is_about_its_listed_recipe():
 
 
 @pytest.mark.parametrize("heading", ["References", "See also", "Notes, tips, and variations",
-                                     "Notes, tips and variations", "Chef's Tips", "Recipes", "Gallery"])
+                                     "Notes, tips and variations", "Chef's Tips", "Recipes", "Gallery",
+                                     "Procedure", "Directions", "Slow Cooker Directions 6 hours"])
 def test_sections_with_nothing_for_the_graph_are_skipped(heading):
     assert target(chunk(path=("Canjeero", heading))) is None
 
@@ -72,8 +73,8 @@ def test_tiny_chunks_and_unused_pages_are_skipped():
     assert target(chunk(title="Cookbook:Griddle", fields={"categories": ["Cookbook equipment"]})) is None
 
 
-@pytest.mark.parametrize("heading", ["Ingredients", "Procedure", "Recipe facts", "Directions",
-                                     "What you'll need"])
+@pytest.mark.parametrize("heading", ["Ingredients", "Recipe facts", "What you'll need", "Equipment",
+                                     "Characteristics", "Varieties"])
 def test_recipe_sections_are_kept(heading):
     assert target(chunk(path=("Canjeero", heading))) is not None
     assert target(chunk(path=("Canjeero",))) is not None                 # the intro
@@ -139,7 +140,7 @@ def test_a_reply_that_is_not_json_is_recorded_and_not_sent_again(db_engine):
 @pytest.mark.integration
 def test_a_model_error_keeps_the_chunks_already_done(db_engine):
     from scraper.ai import ModelError
-    doc = add_document(db_engine, [("Ingredients", TEXT), ("Procedure", "Fry the batter in a wok.")])
+    doc = add_document(db_engine, [("Ingredients", TEXT), ("Equipment", "Fry the batter in a wok.")])
 
     def answer(prompt):
         if "in a wok" in prompt:
