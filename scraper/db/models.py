@@ -58,6 +58,16 @@ Phase 2, Task 3:
                       the history feeds the UI and the evaluation.
   chunks.embedding    the chunk's vector (pgvector, EMBED_DIM dimensions) and the model that made it, with an
                       HNSW index for cosine distance. NULL until the ai-worker has embedded the chunk.
+
+Phase 2, Task 7: the knowledge graph (rules in graph/ontology.md, checks in scraper/graph/ontology.py)
+
+  kg_node             one row per node: type (Recipe, Ingredient, Region, ...), name, identity key (the page
+                      URL of a Recipe, the normalized name otherwise; unique per type), properties.
+  kg_alias            other names of a node (utazi / arokeke), unique per type, so a name finds one node.
+  kg_edge             relationships (USES, MADE_FROM, ...): one row per (source, target, type), with
+                      properties (quantity, unit); indexed on both ends for WITH RECURSIVE traversal.
+  kg_evidence         where each node or edge was found: chunk, document version, URL, the quote, model and
+                      prompt version. Deleting a chunk or a document version deletes its evidence.
 """
 
 from __future__ import annotations
@@ -69,6 +79,7 @@ from sqlalchemy import (
     REAL,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Computed,
     DateTime,
     Float,
@@ -363,3 +374,64 @@ class AskRow(Base):
     username: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KgNode(Base):
+    __tablename__ = "kg_node"
+    __table_args__ = (UniqueConstraint("type", "key", name="uq_kg_node"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    type: Mapped[str] = mapped_column(String(32))               # Recipe | Ingredient | Region | ...
+    name: Mapped[str] = mapped_column(Text)                     # as first written: "Self-rising flour"
+    key: Mapped[str] = mapped_column(Text)                      # identity: URL (Recipe) or normalized name
+    properties: Mapped[dict] = mapped_column(JSONB, default=dict)
+    page_id: Mapped[int | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))  # Recipe nodes
+    site_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KgAlias(Base):
+    __tablename__ = "kg_alias"
+    __table_args__ = (UniqueConstraint("type", "key", name="uq_kg_alias"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    node_id: Mapped[int] = mapped_column(ForeignKey("kg_node.id", ondelete="CASCADE"), index=True)
+    type: Mapped[str] = mapped_column(String(32))               # the node's type
+    alias: Mapped[str] = mapped_column(Text)                    # as written: "arokeke"
+    key: Mapped[str] = mapped_column(Text)                      # normalized
+    source: Mapped[str] = mapped_column(String(16), default="extracted")   # extracted | resolved (Task 9)
+
+
+class KgEdge(Base):
+    __tablename__ = "kg_edge"
+    __table_args__ = (
+        UniqueConstraint("source_id", "target_id", "type", name="uq_kg_edge"),
+        Index("ix_kg_edge_source", "source_id", "type"),
+        Index("ix_kg_edge_target", "target_id", "type"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("kg_node.id", ondelete="CASCADE"))
+    target_id: Mapped[int] = mapped_column(ForeignKey("kg_node.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(32))               # USES | MADE_FROM | ...
+    properties: Mapped[dict] = mapped_column(JSONB, default=dict)   # USES: quantity, unit, preparation
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KgEvidence(Base):
+    __tablename__ = "kg_evidence"
+    __table_args__ = (
+        CheckConstraint("(node_id IS NULL) <> (edge_id IS NULL)", name="ck_kg_evidence_one_target"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    node_id: Mapped[int | None] = mapped_column(ForeignKey("kg_node.id", ondelete="CASCADE"), index=True)
+    edge_id: Mapped[int | None] = mapped_column(ForeignKey("kg_edge.id", ondelete="CASCADE"), index=True)
+    chunk_id: Mapped[int] = mapped_column(ForeignKey("chunks.id", ondelete="CASCADE"), index=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    version: Mapped[int] = mapped_column(Integer)
+    quote: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str | None] = mapped_column(String(128))
+    prompt_version: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

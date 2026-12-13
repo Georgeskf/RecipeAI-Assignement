@@ -33,7 +33,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 4. Hybrid search: keyword + vector with RRF (`GET /search/hybrid`) | ✅ done |
 | 5. Cited answers, refusals (`POST /ask`, `GET /ask/{id}`) | ✅ done |
 | 6. Evaluation: 30 questions, Recall@5, LLM judge + hand check | ✅ done |
-| 7. Ontology | planned |
+| 7. Ontology: node / edge types, identity rules, graph tables, extraction check | ✅ done |
 | 8. Graph extraction | planned |
 | 9. Entity resolution and updates | planned |
 | 10. Graph retrieval | planned |
@@ -708,6 +708,35 @@ Two questions were corrected after the first run, and the change is kept in Git:
 Wikibooks basic risotto recipe" (several sites have one), and the m02 reference accepts both sugar
 figures of the self-contradicting Apple Pie I page. The totals did not change.
 
+## Phase 2: ontology (Task 7)
+
+The knowledge graph is designed before it is filled: [`graph/ontology.md`](graph/ontology.md) fixes what it
+may contain, and [`scraper/graph/ontology.py`](scraper/graph/ontology.py) checks every extraction against it.
+
+- **6 node types:** Recipe, Ingredient, Region, Technique, Equipment, Diet.
+- **10 edge types**, each with the node types it may connect: USES (with quantity, unit, preparation),
+  PRODUCES, FROM_REGION, USES_TECHNIQUE, NEEDS_EQUIPMENT, SUITS_DIET, MADE_FROM, VARIANT_OF, ORIGINATES_IN,
+  and LINKS_TO, built from the Phase 1 link table instead of the LLM.
+- **Identity rules:** a Recipe is its page (URL; on RecipeRadar the recipe's own source URL); every other
+  node is (type, normalized name): lowercase, last word singular (`Chickpeas` → `chickpea`). Other names
+  are aliases (utazi / arokeke); variants and products stay separate nodes (Ceylon cinnamon VARIANT_OF
+  cinnamon, tahini MADE_FROM sesame seed).
+- **Provenance:** every node and edge keeps the chunk, document version, URL and a quote it was found in;
+  a quote that is not in the chunk is rejected as invented.
+- **Tables:** `kg_node` (unique per type and key), `kg_alias`, `kg_edge` (one per source, target and
+  type; indexed on both ends for `WITH RECURSIVE` traversal), `kg_evidence` (deleted with its chunk).
+
+Every multi-hop question of the evaluation is one or two hops in this ontology (table in the document),
+e.g. `Baba Ganoush -USES-> paprika -ORIGINATES_IN-> Hungary`.
+
+**Trial:** the extraction prompt ([`prompts/extract.txt`](scraper/ai/prompts/extract.txt)) was run with
+qwen2.5:7b-instruct on 8 real chunks of the three sites: 51 nodes and 39 edges kept, including the multi-hop
+facts (utazi's scientific name and alias, paprika → Hungary). The first versions lost whole nodes over one
+misplaced detail, so the validator now drops a bad property or alias alone and keeps the node and its
+edges. Every drop is listed with its reason (invented recipes, wrong edge directions, invented edge types,
+quantities on the node). Extraction takes 3–60 s per chunk, which shapes Task 8 (only useful `sections`
+chunks).
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -802,6 +831,8 @@ scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes),
                           query.py (question vector via an ai-worker job), hybrid.py (RRF fusion),
                           answer.py (prompt, citation check, refusal), asks.py (stored questions, answer job)
 scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules + LLM judge, reports
+scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check)
+graph/ontology.md         the ontology: node and edge types, identity rules, provenance, trial on real chunks
 eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
