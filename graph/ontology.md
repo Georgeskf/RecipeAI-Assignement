@@ -154,6 +154,9 @@ lentil soup's diet line and ingredients): **51 nodes and 39 edges kept**. What i
   The current pages have about 7,000 chunks in the `sections` scheme (Wikibooks 3,010, EatFresh 2,748,
   RecipeRadar 1,200), which would take more than a day on one local model. Task 8 therefore skips chunks
   with nothing for the graph (navigation, references, category lists) and extracts only from `sections`.
+- **Full run (Task 8):** 4,698 chunks, 6,619 nodes and 23,866 edges; the trial's slips showed up at scale
+  as ingredient lines shifted by one, now caught by a check (the quote must name the ingredient). Numbers
+  and the state of each path below: README, "Phase 2: graph extraction".
 
 ## The multi-hop questions of the evaluation, as paths
 
