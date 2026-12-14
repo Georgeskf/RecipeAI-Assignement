@@ -386,10 +386,13 @@ class GraphStore:
                 .order_by(func.count().desc()).limit(12)).all()
             aliases = s.scalar(select(func.count()).select_from(KgAlias))
             evidence = s.scalar(select(func.count()).select_from(KgEvidence))
+            merges = s.execute(select(KgMerge.method, func.count()).group_by(KgMerge.method)
+                               .order_by(func.count().desc())).all()
         return {"sites": [dict(zip(("site", "chunks", "bad_json", "nodes", "edges", "rejected", "seconds",
                                     "input_tokens", "output_tokens", "cached"), row, strict=True))
                           for row in per_site],
                 "nodes": dict(nodes), "edges": dict(edges), "aliases": aliases, "evidence": evidence,
+                "merges": dict(merges),
                 "reasons": [(why, n) for why, n in reasons]}
 
     def find(self, name: str, limit: int = 5) -> list[dict[str, Any]]:

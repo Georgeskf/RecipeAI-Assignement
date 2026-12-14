@@ -238,9 +238,12 @@ def graph_resolve(types: list[str] | None, threshold: float, dry_run: bool) -> N
                         threshold=threshold, dry_run=dry_run)
     result = resolver.run(types)
     if dry_run:
+        for method, kept, merged in result.planned:
+            if method != "model":
+                print(f"  {method:<11} {merged!r} -> {kept!r}")
         for d in result.decisions:
-            verdict = "SAME" if d.same else "no  "
-            print(f"  {verdict} {d.score:.3f} {d.type:<10} {d.a!r} / {d.b!r}: {d.reason}")
+            verdict = "MERGE" if d.same and d.words else "model" if d.same else "words" if d.words else "no"
+            print(f"  {verdict:<5} {d.score:.3f} {d.type:<10} {d.a!r} / {d.b!r}: {d.reason}")
     merged = ", ".join(f"{m} {n}" for m, n in result.merged.items()) or "none"
     print(f"{'would merge' if dry_run else 'merged'}: {merged}; renamed {result.renamed}; "
           f"{result.edges_moved} edges moved; {result.embedded} names embedded; model asked about "
@@ -284,6 +287,9 @@ def graph_stats() -> None:
           f"(aliases {stats['aliases']})")
     print("edges:", ", ".join(f"{t} {n}" for t, n in stats["edges"].items()) or "-",
           f"(evidence rows {stats['evidence']})")
+    if stats["merges"]:
+        print(f"merged nodes: {sum(stats['merges'].values())} (",
+              ", ".join(f"{m} {n}" for m, n in stats["merges"].items()), ")", sep="")
     if stats["reasons"]:
         print("most common reasons for a drop:")
         for why, n in stats["reasons"]:
