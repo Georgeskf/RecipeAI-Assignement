@@ -171,3 +171,11 @@ def test_nothing_found_is_a_refusal_without_a_model_call(cache):
     chat = FakeChat()
     answer = graph_answer("What wine goes with falafel?", Retrieved(), [], chat=chat, cache=cache)
     assert answer.refused and answer.answer == REFUSAL and chat.calls == []
+
+
+def test_places_are_kept_for_facts_two_edges_away(db_engine, graph, monkeypatch):
+    question = "Canjeero (Somali Pancake) Somalia"                 # the 1-edge facts score higher
+    assert [f.hops for f in retrieve(question, engine=db_engine, max_facts=2).facts] == [1, 1]
+    monkeypatch.setattr("scraper.graph.retrieve.FAR_SHARE", 2)    # one place of two for the second hop
+    first, second = sorted(f.hops for f in retrieve(question, engine=db_engine, max_facts=2).facts)
+    assert first == 1 and second > 1

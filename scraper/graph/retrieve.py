@@ -11,8 +11,10 @@
                 to the 300 other recipes that use cinnamon.
     3. facts    every edge reached becomes a sentence ("Apple Pie II uses 4 McIntosh apples") with one of
                 its evidence rows (page, version, quote); the properties of the nodes reached too
-                ("utazi: scientific name Gongronema latifolium"). Facts about mentioned nodes and closer
-                facts come first; at most MAX_FACTS.
+                ("utazi: scientific name Gongronema latifolium"). Ranked by distance, the names and words
+                of the question and their similarity to it; at most MAX_FACTS, of which up to a third are
+                kept for facts two edges away, so a recipe with 40 ingredients does not push out the
+                second hop (8 Desserts in 1 Pan -> Homemade Mixed Spice -> allspice).
 
 Each fact keeps the chunk it was extracted from, so an answer built on it cites a page like a RAG answer.
 """
@@ -37,6 +39,7 @@ SIMILARITY_WEIGHT = 8.0
 MENTION_WEIGHT = 1.0        # a fact about a name the question uses (tahini, Nigeria)
 WORD_WEIGHT = 0.4           # each word of the question in the fact or its quote (leaves, scientific)
 SAME_NAME = 2               # recipes kept when several have the name the question uses
+FAR_SHARE = 3               # up to 1/3 of the places are kept for facts 2 edges away
 FAN_IN = ["USES", "NEEDS_EQUIPMENT", "SUITS_DIET", "FROM_REGION", "LINKS_TO", "USES_TECHNIQUE"]
 SITES = {"wikibooks": "wikibooks", "eatfresh": "eatfresh", "reciperadar": "reciperadar"}
 MENTION_TYPES = ("Ingredient", "Region", "Diet")
@@ -263,8 +266,9 @@ def retrieve(question: str, *, engine: Engine | None = None, hit_documents: list
         hop = reached.get(p.id, hops)
         score = (2.5 if hop <= 1 else 1.5) + MENTION_WEIGHT * (p.id in named)
         sentence = f"{p.name}: " + (f"scientific name {p.value}" if p.key == "scientific_name" else p.value)
+        # what the page of a node says is one step further than the node (utazi -> the Utazi page)
         facts.append(Fact(sentence, _around(p.text, p.value), p.chunk_id, p.document_id, p.url, p.version,
-                          p.heading_path, p.source_url, hop, score, node_id=p.id))
+                          p.heading_path, p.source_url, hop + (p.id not in seeds), score, node_id=p.id))
     words = {w for w in _tokens(question) if w not in _STOP and len(w) >= 4}
     for fact in facts:
         fact.score += WORD_WEIGHT * len(words & set(_tokens(f"{fact.text} {fact.quote}")))
@@ -274,5 +278,8 @@ def retrieve(question: str, *, engine: Engine | None = None, hit_documents: list
         for fact, cosine in zip(facts, similarity([f.text for f in facts]), strict=True):
             fact.score += SIMILARITY_WEIGHT * cosine
         facts.sort(key=lambda f: (-f.score, f.hops, f.text))
-    out.facts = facts[:max_facts]
+    near, far = [f for f in facts if f.hops <= 1], [f for f in facts if f.hops > 1]
+    chosen = near[:max_facts - min(len(far), max_facts // FAR_SHARE)]
+    chosen += far[:max_facts - len(chosen)]
+    out.facts = sorted(chosen, key=lambda f: (-f.score, f.hops, f.text))
     return out
