@@ -16,6 +16,9 @@ On every page the sections with nothing for the graph are skipped (references, l
 lists, tips, storage, warnings), and chunks under MIN_TOKENS. The cooking steps (Procedure, Directions)
 are skipped too: they are the slowest chunks (about 40 s each) and a trial on 73 chunks showed that they
 mostly repeat the ingredient list (79 of their 96 edges were USES) and gave only 3 techniques.
+
+`recheck_document()` validates the stored replies again (from the model cache, no model call) after a
+change of the validation rules, and replaces what those chunks said in the graph.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from ..ai import ChatModel
+from ..ai import ChatModel, Completion, ModelError
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from .ontology import Validated, validate_extraction
@@ -102,15 +105,16 @@ class ExtractResult:
 
 
 def extract_chunk(chunk: ChunkInfo, goal: Target, *, store: GraphStore, cache: ModelCache, chat: ChatModel,
-                  prompt=None) -> tuple[Validated, str, bool]:
+                  prompt=None, recheck: bool = False) -> tuple[Validated, str, bool]:
     """One model call for one chunk, validated and saved. Returns what was kept, the status, and whether
-    the reply came from the cache."""
+    the reply came from the cache. `recheck`: the reply must come from the cache (never the model)."""
     prompt = prompt or load_prompt("extract")
     started = time.monotonic()
     name = goal.recipe.name if goal.recipe else None
-    reply = cache.generate(chat, prompt.render(recipe=name or "none", title=recipe_name(chunk.title),
-                                               heading=" > ".join(chunk.heading_path), text=chunk.text),
-                           prompt_version=prompt.version, json=True)
+    text = prompt.render(recipe=name or "none", title=recipe_name(chunk.title),
+                         heading=" > ".join(chunk.heading_path), text=chunk.text)
+    reply = cache.generate(_CacheOnly(chat.name) if recheck else chat, text, prompt_version=prompt.version,
+                           json=True)
     try:
         data = json.loads(reply.text)
         status = "ok"
@@ -123,8 +127,44 @@ def extract_chunk(chunk: ChunkInfo, goal: Target, *, store: GraphStore, cache: M
         found = validate_extraction(data, chunk.text, recipe=name)
     store.save(chunk, goal.recipe, found, model=chat.name, prompt_version=prompt.version, status=status,
                seconds=reply.seconds if reply.cached else time.monotonic() - started,
-               input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, cached=reply.cached)
+               input_tokens=reply.input_tokens, output_tokens=reply.output_tokens, cached=reply.cached,
+               recheck=recheck)
     return found, status, reply.cached
+
+
+class _CacheOnly:
+    """A chat model that is never called: a recheck reads the cache, a miss is an error."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def generate(self, prompt: str, *, system: str | None = None, json: bool = False,
+                 temperature: float = 0.0) -> Completion:
+        raise ModelError("no cached reply for this chunk (extract it first)", retryable=False)
+
+
+def recheck_document(document_id: int, *, store: GraphStore, cache: ModelCache, chat: ChatModel
+                     ) -> ExtractResult:
+    """Validate again the chunks of a document done with the current prompt, from their cached replies,
+    and save the result in their place (edges no chunk proves any more are deleted)."""
+    prompt = load_prompt("extract")
+    result = ExtractResult(document_id)
+    chunks = store.chunks(document_ids=[document_id])
+    done = store.done([c.id for c in chunks], prompt.version)
+    for chunk in chunks:
+        goal = target(chunk)
+        if goal is None or chunk.id not in done:
+            result.skipped += 1
+            continue
+        found, status, _ = extract_chunk(chunk, goal, store=store, cache=cache, chat=chat, prompt=prompt,
+                                         recheck=True)
+        result.chunks += 1
+        result.nodes += len(found.nodes)
+        result.edges += len(found.edges)
+        result.rejected += len(found.rejected)
+        result.bad_json += status == "bad_json"
+        result.from_cache += 1
+    return result
 
 
 def extract_document(document_id: int, *, store: GraphStore, cache: ModelCache, chat: ChatModel

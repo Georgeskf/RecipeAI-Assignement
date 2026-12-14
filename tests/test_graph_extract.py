@@ -8,9 +8,9 @@ from sqlalchemy import func, select
 
 from scraper.ai.cache import ModelCache
 from scraper.ai.fake import FakeChat
-from scraper.db.models import ChunkRow, Document, KgEdge, KgExtraction, KgNode
+from scraper.db.models import ChunkRow, Document, KgEdge, KgEvidence, KgExtraction, KgNode
 from scraper.db.session import session_scope
-from scraper.graph.extract import extract_document, page_kind, target, to_extract
+from scraper.graph.extract import extract_document, page_kind, recheck_document, target, to_extract
 from scraper.graph.store import ChunkInfo, GraphStore
 from tests.test_chunk_store import add_page
 
@@ -150,6 +150,43 @@ def test_a_model_error_keeps_the_chunks_already_done(db_engine):
     with pytest.raises(ModelError):
         extract_document(doc, store=store, cache=ModelCache(db_engine), chat=FakeChat(answer))
     assert to_extract(store) == {doc: 1}                         # the first chunk is saved, one to go
+
+
+@pytest.mark.integration
+def test_a_recheck_drops_edges_a_new_rule_rejects_without_calling_the_model(db_engine, monkeypatch):
+    from scraper.graph import ontology
+    shifted = json.dumps({"nodes": [*json.loads(REPLY)["nodes"], {"id": "n3", "type": "Ingredient",
+                                                                    "name": "milk"}], "edges": [
+        {"source": "r", "target": "n1", "type": "USES", "quote": "2 eggs"},      # flour with the eggs' line
+        {"source": "r", "target": "n2", "type": "USES", "quote": "2 eggs"},
+        {"source": "r", "target": "n3", "type": "USES", "quote": "2 eggs"}]})    # milk is not in the chunk
+    doc = add_document(db_engine, [("Ingredients", TEXT)])
+    store, cache = GraphStore(db_engine), ModelCache(db_engine)
+    with monkeypatch.context() as before_the_rule:
+        before_the_rule.setattr(ontology, "NAMED_IN_QUOTE", set())
+        extract_document(doc, store=store, cache=cache, chat=FakeChat(shifted))
+    assert counts(db_engine) == [4, 3, 1]
+
+    chat = FakeChat(down)
+    result = recheck_document(doc, store=store, cache=cache, chat=chat)
+    assert (result.chunks, result.edges, result.rejected) == (1, 2, 1) and chat.calls == []
+    assert counts(db_engine) == [4, 2, 1]                        # milk's edge is gone, the node stays
+    with session_scope(db_engine) as s:
+        quotes = set(s.scalars(select(KgEvidence.quote).where(KgEvidence.edge_id.is_not(None))))
+    assert quotes == {"1 cup self-rising flour", "2 eggs"}       # flour got its own line
+
+
+@pytest.mark.integration
+def test_a_recheck_never_calls_the_model(db_engine):
+    from scraper.ai import ModelError
+    from scraper.graph.extract import extract_chunk
+    doc = add_document(db_engine, [("Ingredients", TEXT)])
+    store = GraphStore(db_engine)
+    chunk, = store.chunks(document_ids=[doc])
+    chat = FakeChat(REPLY)
+    with pytest.raises(ModelError, match="no cached reply"):
+        extract_chunk(chunk, target(chunk), store=store, cache=ModelCache(db_engine), chat=chat, recheck=True)
+    assert chat.calls == []
 
 
 # ---------------------------------------------------------------- the ai-worker job

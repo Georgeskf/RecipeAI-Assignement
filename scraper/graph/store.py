@@ -28,6 +28,7 @@ from ..db.session import get_engine, session_scope
 from .ontology import RECIPE_ID, Validated, normalize_name
 
 SCHEME = "sections"          # the chunks the graph is extracted from
+_FIRST_RUN = {"seconds", "input_tokens", "output_tokens", "cached", "created_at"}   # kept by a recheck
 
 
 @dataclass
@@ -103,10 +104,13 @@ class GraphStore:
 
     def save(self, chunk: ChunkInfo, recipe: RecipeRef | None, found: Validated, *, model: str,
              prompt_version: str, status: str = "ok", seconds: float = 0.0, input_tokens: int = 0,
-             output_tokens: int = 0, cached: bool = False) -> Saved:
+             output_tokens: int = 0, cached: bool = False, recheck: bool = False) -> Saved:
+        """Replace what this chunk said in the graph. `recheck`: the same model reply validated again
+        (graph recheck), so the first run's time and tokens are kept."""
         saved = Saved()
         with session_scope(self.engine) as s:
-            s.execute(delete(KgEvidence).where(KgEvidence.chunk_id == chunk.id))
+            before = s.execute(delete(KgEvidence).where(KgEvidence.chunk_id == chunk.id)
+                               .returning(KgEvidence.node_id, KgEvidence.edge_id)).all()
             evidence = {"chunk_id": chunk.id, "document_id": chunk.document_id, "url": chunk.url,
                         "version": chunk.version, "model": model, "prompt_version": prompt_version}
             ids: dict[str, int] = {}
@@ -134,9 +138,22 @@ class GraphStore:
                       "rejected": found.rejected, "seconds": round(seconds, 2), "input_tokens": input_tokens,
                       "output_tokens": output_tokens, "cached": cached, "created_at": func.now()}
             stmt = insert(KgExtraction).values(values)
-            again = {k: stmt.excluded[k] for k in values if k != "chunk_id"}
+            kept = {"chunk_id"} | (_FIRST_RUN if recheck else set())
+            again = {k: stmt.excluded[k] for k in values if k not in kept}
             s.execute(stmt.on_conflict_do_update(index_elements=["chunk_id"], set_=again))
+            self._drop_unproven(s, {e for _, e in before if e}, {n for n, _ in before if n})
         return saved
+
+    @staticmethod
+    def _drop_unproven(s: Session, edge_ids: set[int], node_ids: set[int]) -> None:
+        """Edges and nodes this chunk had said and no chunk says any more (a re-extraction that drops
+        them) are deleted: everything in the graph has evidence."""
+        proven_edges = select(KgEvidence.id).where(KgEvidence.edge_id == KgEdge.id).exists()
+        if edge_ids:
+            s.execute(delete(KgEdge).where(KgEdge.id.in_(edge_ids), ~proven_edges))
+        proven_nodes = select(KgEvidence.id).where(KgEvidence.node_id == KgNode.id).exists()
+        if node_ids:
+            s.execute(delete(KgNode).where(KgNode.id.in_(node_ids), ~proven_nodes))
 
     @staticmethod
     def _node(s: Session, type_: str, name: str, key: str, properties: dict[str, str], *,

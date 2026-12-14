@@ -135,6 +135,20 @@ def test_deleting_the_chunk_removes_its_evidence_and_extraction_row(db_engine, s
     assert len(rows(db_engine, KgNode)) == 3          # nodes and edges stay: cleaning them up is Task 9
 
 
+def test_saving_again_removes_what_no_chunk_proves_any_more(db_engine, store):
+    add_chunk(db_engine)
+    save(store)
+    chunk = store.chunks()[0]
+    found = validate_extraction({"nodes": [REPLY["nodes"][0]], "edges": [REPLY["edges"][0]]}, chunk.text,
+                                recipe="African Salad II")
+    store.save(chunk, RecipeRef("African Salad II", URL, chunk.page_id, "wikibooks"), found, model="qwen",
+               prompt_version="extract@1", seconds=1.0, recheck=True)
+    assert sorted(n.key for n in rows(db_engine, KgNode)) == [URL, "utazi"]       # palm oil is gone
+    assert len(rows(db_engine, KgEdge)) == 1
+    done, = rows(db_engine, KgExtraction)
+    assert (done.n_edges, done.seconds, done.input_tokens) == (1, 12.3, 900)      # the first run's numbers
+
+
 def test_done_lists_chunks_of_the_current_prompt_only(db_engine, store):
     chunk_id, _ = add_chunk(db_engine)
     assert store.done([chunk_id], "extract@1") == set()

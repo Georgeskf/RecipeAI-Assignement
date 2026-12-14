@@ -239,6 +239,7 @@ def validate_extraction(data: Any, chunk_text: str, *, recipe: str | None = None
             out.reject(raw if isinstance(raw, dict) else {"edge": raw}, f"bad edge: {exc.errors()[0]['msg']}")
             continue
         edge.source, edge.target = same.get(edge.source, edge.source), same.get(edge.target, edge.target)
+        _requote(edge, nodes, chunk_text, out)
         reason = _edge_problem(edge, chunk_text, nodes)
         if not reason and (edge.source, edge.target, edge.type) in seen:
             reason = "duplicate edge"
@@ -337,4 +338,36 @@ def _edge_problem(edge: ExtractedEdge, chunk_text: str, nodes: dict[str, Extract
         return "edge from a node to itself"
     if not quote_in(edge.quote, chunk_text):
         return "quote not found in the chunk"
+    if edge.type in NAMED_IN_QUOTE and not _named(target, edge.quote):
+        return "the quote does not name the ingredient"
     return None
+
+
+# The quote of these edges is an ingredient line, so it must name the ingredient. A model that slips by
+# one line ('lentils' with the quote '1 head lettuce') gives the right ingredient the wrong amount.
+NAMED_IN_QUOTE = {"USES", "PRODUCES"}
+
+
+def _requote(edge: ExtractedEdge, nodes: dict[str, ExtractedNode], chunk_text: str, out: Validated) -> None:
+    """An ingredient edge whose quote names another ingredient (or a header such as 'Equal parts:') takes
+    the one line of the chunk that names its ingredient as quote, without the amount, which came from the
+    wrong line. With no such line, or several, the quote stays and the edge is dropped."""
+    target = nodes.get(edge.target)
+    if edge.type not in NAMED_IN_QUOTE or target is None or _named(target, edge.quote) \
+            or not quote_in(edge.quote, chunk_text):
+        return
+    lines = [line.strip(" -*•\t") for line in chunk_text.splitlines()]
+    lines = [line for line in lines if line and len(line) <= 150 and _named(target, line)]
+    if len(lines) != 1:
+        return
+    if edge.properties:
+        out.reject({"edge": edge.type, "target": target.name, "quote": edge.quote, **edge.properties},
+                   "amount from another line")
+    edge.quote, edge.properties = lines[0], {}
+
+
+def _named(node: ExtractedNode, quote: str) -> bool:
+    """The quote holds the last word of the node's name or of one of its aliases
+    ('chicken breasts' in '4 boneless chicken breasts', 'garbanzo bean' in '1 can garbanzo beans')."""
+    words = set(_words(quote))
+    return any((name := _words(n)) and name[-1] in words for n in (node.name, *node.aliases))

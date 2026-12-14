@@ -106,6 +106,29 @@ def test_edges_outside_the_ontology_are_dropped_with_a_reason():
     assert out.rejected[6]["reason"].startswith("bad edge")
 
 
+def test_an_ingredient_line_must_name_its_ingredient():
+    """The model sometimes pairs each ingredient with the next line (yeast with the flour's amount): the
+    quote is in the chunk but does not name the ingredient. The edge takes the line that does, without
+    the wrong amount; with no such line it is dropped."""
+    yeast = {"id": "n4", "type": "Ingredient", "name": "yeast"}
+    raising = {"id": "n5", "type": "Ingredient", "name": "raising agent", "aliases": ["active dry yeast"]}
+    sugar = {"id": "n6", "type": "Ingredient", "name": "sugar"}
+    edges = [
+        {"source": "r", "target": "n4", "type": "USES", "quote": "1 cup self-rising flour",
+         "properties": {"quantity": "1", "unit": "cup"}},                                      # shifted
+        {"source": "r", "target": "n1", "type": "USES", "quote": "2 cups flour"},              # 'flour': kept
+        {"source": "r", "target": "n5", "type": "USES", "quote": "1 teaspoon active dry yeast"},   # by alias
+        {"source": "r", "target": "n3", "type": "FROM_REGION", "quote": "Cuisine | Somali"},   # not a line
+        {"source": "r", "target": "n6", "type": "USES", "quote": "2 cups flour"},              # not in it
+    ]
+    out = validate_extraction(reply([R, FLOUR, SOMALIA, yeast, raising, sugar], edges), CHUNK,
+                              recipe="Canjeero (Somali Pancake)")
+    assert [e.target for e in out.edges] == ["n4", "n1", "n5", "n3"]
+    assert (out.edges[0].quote, out.edges[0].properties) == ("1 teaspoon active dry yeast", {})
+    assert [r["reason"] for r in out.rejected] == ["amount from another line",
+                                                   "the quote does not name the ingredient"]
+
+
 def test_a_bad_detail_is_dropped_but_the_fact_is_kept():
     out = validate_extraction(reply(
         [R, {"id": "n1", "type": "Ingredient", "name": "Garlic"},

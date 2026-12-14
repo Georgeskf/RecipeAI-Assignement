@@ -17,6 +17,9 @@
                                                    Phase 2: an answer with cited sources (ai-worker job)
     python -m scraper.admin graph extract [--site S] [--doc ID ...] [--limit N]
                                                    Phase 2: queue graph extraction of the chunks still to do
+    python -m scraper.admin graph recheck [--site S] [--doc ID ...]
+                                                   Phase 2: validate the done chunks again from the
+                                                   model cache (after a rule change; no model call)
     python -m scraper.admin graph stats            Phase 2: extraction progress, nodes and edges per type
     python -m scraper.admin graph node "utazi"     Phase 2: a node, its aliases and edges, with their pages
 """
@@ -196,6 +199,27 @@ def graph_extract(site: str | None, docs: list[int] | None, limit: int | None) -
           f"(queue 'ai'); follow with: graph stats")
 
 
+def graph_recheck(site: str | None, docs: list[int] | None) -> None:
+    from .ai import get_chat_model
+    from .ai.cache import ModelCache
+    from .graph.extract import recheck_document
+    from .graph.store import GraphStore
+
+    store, cache, chat = GraphStore(), ModelCache(), get_chat_model()
+    ids = sorted({c.document_id for c in store.chunks(sites=[site] if site else None, document_ids=docs)})
+    stats_before = store.stats()
+    chunks = edges = 0
+    for i, doc in enumerate(ids, 1):
+        result = recheck_document(doc, store=store, cache=cache, chat=chat)
+        chunks, edges = chunks + result.chunks, edges + result.edges
+        if i % 100 == 0:
+            print(f"  {i}/{len(ids)} documents", flush=True)
+    after = store.stats()
+    print(f"rechecked {chunks} chunks of {len(ids)} documents from the cache: {edges} edges kept; "
+          f"graph edges {sum(stats_before['edges'].values())} -> {sum(after['edges'].values())}, "
+          f"nodes {sum(stats_before['nodes'].values())} -> {sum(after['nodes'].values())}")
+
+
 def graph_stats() -> None:
     from .graph.extract import to_extract
     from .graph.store import GraphStore
@@ -280,6 +304,9 @@ def main(argv: list[str] | None = None) -> int:
     extract.add_argument("--site")
     extract.add_argument("--doc", type=int, nargs="+", help="only these document ids")
     extract.add_argument("--limit", type=int, help="at most N documents")
+    recheck = graph.add_parser("recheck")
+    recheck.add_argument("--site")
+    recheck.add_argument("--doc", type=int, nargs="+", help="only these document ids")
     graph.add_parser("stats")
     graph.add_parser("node").add_argument("name")
     args = parser.parse_args(argv)
@@ -289,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
             return graph_node(args.name)
         if args.action == "extract":
             graph_extract(args.site, args.doc, args.limit)
+        elif args.action == "recheck":
+            graph_recheck(args.site, args.doc)
         else:
             graph_stats()
         return 0
