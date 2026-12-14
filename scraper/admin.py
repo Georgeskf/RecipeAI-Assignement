@@ -24,6 +24,7 @@
     python -m scraper.admin graph resolve [--type T ...] [--threshold X] [--dry-run]
                                                    Phase 2: merge the nodes that name one thing (rules, then
                                                    close names decided by the model)
+    python -m scraper.admin graph links            Phase 2: LINKS_TO edges from the links table (no model)
     python -m scraper.admin graph merges [--sample N] [--method M]
                                                    Phase 2: the merges done (a random sample to check by hand)
     python -m scraper.admin graph node "utazi"     Phase 2: a node, its aliases and edges, with their pages
@@ -248,6 +249,15 @@ def graph_resolve(types: list[str] | None, threshold: float, dry_run: bool) -> N
         print(f"nodes (not recipes): {before} -> {len(store.nodes(types))}")
 
 
+def graph_links() -> None:
+    from .graph.links import build_links
+    from .graph.store import GraphStore
+
+    r = build_links(GraphStore())
+    print(f"LINKS_TO from {r.pages} recipe pages: {r.edges} links ({r.to_recipe} to recipes, "
+          f"{r.to_ingredient} to ingredient pages)")
+
+
 def graph_merges(sample: int | None, method: str | None) -> None:
     from .graph.store import GraphStore
 
@@ -349,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     resolve.add_argument("--type", nargs="+", help="only these node types (Ingredient, Region, ...)")
     resolve.add_argument("--threshold", type=float, default=0.85, help="cosine of two names to ask the model")
     resolve.add_argument("--dry-run", action="store_true", help="show what would be merged, change nothing")
+    graph.add_parser("links")
     merges = graph.add_parser("merges")
     merges.add_argument("--sample", type=int, help="N random merges (for the check by hand)")
     merges.add_argument("--method", help="spelling | generic | region | preparation | model")
@@ -366,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
             graph_resolve(args.type, args.threshold, args.dry_run)
         elif args.action == "merges":
             graph_merges(args.sample, args.method)
+        elif args.action == "links":
+            graph_links()
         else:
             graph_stats()
         return 0
