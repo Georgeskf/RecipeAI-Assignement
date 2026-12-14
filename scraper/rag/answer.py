@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 
-from ..ai import ChatModel
+from ..ai import ChatModel, Completion
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from .hybrid import HybridHit
@@ -121,13 +121,23 @@ def answer_question(question: str, hits: Sequence[HybridHit], *, chat: ChatModel
     prompt = load_prompt("answer")
     reply = cache.generate(chat, prompt.render(sources=format_sources(hits), question=question.strip()),
                            prompt_version=prompt.version, json=True)
-    meta = {"sources": sources, "model": reply.model, "prompt_version": prompt.version,
+    def cite(n: int) -> Citation:
+        h = hits[n - 1]
+        return Citation(n, h.chunk_id, h.document_id, h.url, h.version, h.heading_path, h.source_url,
+                        _excerpt(h.text))
+    return checked_answer(reply, prompt.version, sources, len(hits), cite)
+
+
+def checked_answer(reply: Completion, prompt_version: str, sources: list[dict], n_sources: int,
+                   cite: Callable[[int], Citation]) -> Answer:
+    """The model's reply as an Answer whose every citation points to a source (step 4 above); also used
+    for the graph answers (Task 10). `cite(n)` builds the citation of source n."""
+    meta = {"sources": sources, "model": reply.model, "prompt_version": prompt_version,
             "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
             "seconds": round(reply.seconds, 2), "cached": reply.cached}
-
     text, refused, listed = parse_reply(reply.text)
-    text, used, dropped = check_citations(text, len(hits))
-    valid_listed = [n for n in dict.fromkeys(listed) if 1 <= n <= len(hits)]
+    text, used, dropped = check_citations(text, n_sources)
+    valid_listed = [n for n in dict.fromkeys(listed) if 1 <= n <= n_sources]
     dropped += len(set(listed)) - len(valid_listed)
     if text and not used and valid_listed:        # sources listed but no [n] in the text: add them
         text = text.rstrip() + " " + "".join(f"[{n}]" for n in valid_listed)
@@ -135,10 +145,7 @@ def answer_question(question: str, hits: Sequence[HybridHit], *, chat: ChatModel
     used += [n for n in valid_listed if n not in used]
     if refused or not text or not used:     # refused, empty, or nothing in it can be traced to a source
         return Answer(REFUSAL, refused=True, dropped_citations=dropped, **meta)
-    citations = [Citation(n, hits[n - 1].chunk_id, hits[n - 1].document_id, hits[n - 1].url,
-                          hits[n - 1].version, hits[n - 1].heading_path, hits[n - 1].source_url,
-                          _excerpt(hits[n - 1].text)) for n in used]
-    return Answer(text, refused=False, citations=citations, dropped_citations=dropped, **meta)
+    return Answer(text, refused=False, citations=[cite(n) for n in used], dropped_citations=dropped, **meta)
 
 
 def _excerpt(text: str) -> str:
