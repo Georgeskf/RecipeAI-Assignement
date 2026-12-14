@@ -75,6 +75,14 @@ Phase 2, Task 8: graph extraction (scraper/graph/extract.py, scraper/graph/store
                       bad_json), how many nodes and edges were kept, what the validator dropped and why,
                       seconds and tokens. A chunk with a row for the current prompt is not sent again, so a
                       stopped run resumes where it was.
+
+Phase 2, Task 9: entity resolution (scraper/graph/resolve.py)
+
+  kg_node.embedding   the vector of the node's name (bge-m3), to find candidate names of the same thing.
+  kg_merge            one row per node merged into another: the kept node, the merged name, how it was
+                      decided (a rule, or the model on an embedding candidate), the score and the reason.
+                      The merged name also becomes an alias of the kept node (kg_alias.source "resolved"),
+                      so a later extraction of that name lands on the kept node.
 """
 
 from __future__ import annotations
@@ -395,6 +403,9 @@ class KgNode(Base):
     page_id: Mapped[int | None] = mapped_column(ForeignKey("pages.id", ondelete="SET NULL"))  # Recipe nodes
     site_id: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Task 9: the name's vector, to find names of the same thing (and, later, the nodes a question is about)
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM), nullable=True)
+    embed_model: Mapped[str | None] = mapped_column(String(128))
 
 
 class KgAlias(Base):
@@ -462,4 +473,20 @@ class KgExtraction(Base):
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cached: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KgMerge(Base):
+    __tablename__ = "kg_merge"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    type: Mapped[str] = mapped_column(String(32))
+    kept_id: Mapped[int] = mapped_column(BigInteger, index=True)     # no FK: the record outlives the node
+    kept_name: Mapped[str] = mapped_column(Text)
+    merged_name: Mapped[str] = mapped_column(Text)
+    merged_key: Mapped[str] = mapped_column(Text)
+    method: Mapped[str] = mapped_column(String(32))              # spelling | preparation | region | model
+    score: Mapped[float | None] = mapped_column(Float)           # cosine of the two names (model method)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    edges_moved: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -1,0 +1,20 @@
+Two names from a cooking knowledge graph. Both are of the type "{type}".
+
+A: {a}
+B: {b}
+
+Do they name the very same {type}, so that one node is enough for both?
+
+The same: other spellings or typos, singular and plural, with or without a hyphen or space, a verb and
+its -ing or -ed form for a technique, an abbreviation, the name in another language or region for the
+very same thing (cornstarch / corn starch, cilantro / coriander leaves, fermentation / fermenting).
+
+Not the same: a variety or a more specific kind (green bell pepper / yellow bell pepper, brown sugar /
+white sugar), a part or a product of the other (sesame oil / sesame seeds, almond flour / almond butter),
+another fat content or size (low-fat / non-fat cream cheese, large pot / small pot), two things that are
+only used in the same way or sound alike.
+
+When unsure, answer false.
+
+Reply with a JSON object only:
+{{"same": true | false, "reason": "<one short sentence>"}}
