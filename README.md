@@ -34,7 +34,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 5. Cited answers, refusals (`POST /ask`, `GET /ask/{id}`) | ✅ done |
 | 6. Evaluation: 30 questions, Recall@5, LLM judge + hand check | ✅ done |
 | 7. Ontology: node / edge types, identity rules, graph tables, extraction check | ✅ done |
-| 8. Graph extraction | planned |
+| 8. Graph extraction: queued per page, validated, saved with evidence, resumable | ✅ done |
 | 9. Entity resolution and updates | planned |
 | 10. Graph retrieval | planned |
 | 11. UI: Ask page and graph view | planned |
@@ -737,6 +737,95 @@ edges. Every drop is listed with its reason (invented recipes, wrong edge direct
 quantities on the node). Extraction takes 3–60 s per chunk, which shapes Task 8 (only useful `sections`
 chunks).
 
+## Phase 2: graph extraction (Task 8)
+
+The ai-workers fill the knowledge graph from the `sections` chunks of the current page versions
+([`scraper/graph/extract.py`](scraper/graph/extract.py), [`scraper/graph/store.py`](scraper/graph/store.py)).
+One job per document (`recipeai.ai.extract_document`) goes through its chunks one by one:
+
+1. **Is the chunk worth a model call?** Skipped: references, links, galleries, recipe lists, tips,
+   storage, warnings, chunks under 8 tokens, Wikibooks category pages and pages about equipment,
+   techniques, units or cuisines, and the cooking steps (Procedure, Directions). A trial on 73 chunks
+   showed the steps were the slowest chunks (about 40 s) and mostly repeated the ingredient list (79 of
+   their 96 edges were USES, only 3 techniques). That leaves 4,715 of the 6,961 chunks.
+2. **Which recipe is it about?** Wikibooks: the page if it is a recipe, none on an ingredient page;
+   EatFresh: the page; RecipeRadar: the recipe under its heading, identified by its own source URL.
+3. **Ask the model** with [`prompts/extract.txt`](scraper/ai/prompts/extract.txt) (JSON mode, through the
+   model cache), and **validate** the reply against the ontology (Task 7).
+4. **Save at once, in one transaction:** nodes found or created by identity (a known alias finds its
+   node), aliases, edges (one per source, target and type; properties merged, stored values win), one
+   evidence row per node and edge (chunk, version, URL, quote, model, prompt version), and a
+   `kg_extraction` row with the counts, what was dropped and why, time and tokens.
+
+The `kg_extraction` row makes the run **resumable**: a chunk already done with the current prompt is never
+sent again, so a retried job, a restarted worker or a second `graph extract` continues where it stopped.
+Saving a chunk again replaces its evidence instead of doubling it. A model error is retried with backoff;
+after the last retry the document goes to the dead-letter queue (job `extract`), from where `dlq retry`
+queues it again. A reply that is not JSON is recorded (`bad_json`) and not retried: the cache would give
+the same answer.
+
+```bash
+docker compose exec api python -m scraper.admin graph extract [--site S] [--doc ID ...] [--limit N]
+docker compose exec api python -m scraper.admin graph stats          # progress, nodes / edges per type, drops
+docker compose exec api python -m scraper.admin graph node "utazi"   # a node, its aliases, edges and pages
+```
+
+**Speed.** qwen2.5:7b-instruct on the host writes about 1,550 tokens a minute; a chunk takes about 30 s and
+two run at a time, so about 4 chunks a minute. Four jobs at a time were tried and gave the same throughput
+(Ollama answers one request at a time), so `AI_CONCURRENCY` stays at 2.
+
+**A check added after the run.** In long ingredient lists the model sometimes slips by one line: in a
+RecipeRadar "Baked Chicken Breasts" it gave butter the salt's amount, salt the pepper's, and so on. Each
+quote was really in the chunk, so the validator accepted it. Now the quote of a `USES` / `PRODUCES` edge
+must name its ingredient (the last word of its name or of an alias). If it does not, the edge takes the
+one line of the chunk that names the ingredient, without the amount (it came from the wrong line); with
+no such line the edge is dropped. `graph recheck` applies a rule change to the chunks already done from
+the model cache, with no model call (about 5 minutes for all of them), and saving a chunk again now
+deletes the edges and nodes that no chunk proves any more.
+
+```bash
+docker compose exec api python -m scraper.admin graph recheck [--site S] [--doc ID ...]
+```
+
+### Results of the full run
+
+4,698 chunks from 1,159 documents: 59 hours of model time, about 30 hours on the clock with two jobs at a
+time (over two nights and a day), 4.3 M input and 2.7 M output tokens, cost 0 (local model). Only 1 reply
+was not JSON.
+
+| Site | Chunks | s / chunk | Nodes said | Edges kept | Dropped |
+|---|---:|---:|---:|---:|---:|
+| Wikibooks | 1,791 | 28 | 8,903 | 5,147 | 7,390 |
+| EatFresh | 1,705 | 36 | 12,144 | 9,835 | 5,518 |
+| RecipeRadar | 1,200 | 85 | 14,538 | 10,589 | 18,422 |
+| test site | 2 | 56 | 12 | 10 | 0 |
+
+The graph: **6,619 nodes** (Ingredient 3,609, Recipe 2,047, Equipment 415, Technique 305, Region 159,
+Diet 84; 115 aliases) and **23,866 edges** (USES 17,810, NEEDS_EQUIPMENT 3,808, SUITS_DIET 1,824,
+FROM_REGION 120, MADE_FROM 97, USES_TECHNIQUE 78, ORIGINATES_IN 60, VARIANT_OF 38, PRODUCES 31), with
+61,178 evidence rows. "Nodes said" and "edges kept" count each chunk's own mentions; the graph has fewer
+because the same tahini or oven is one node.
+
+Most drops are details, not facts: a quantity or unit written on the ingredient node instead of the edge
+(16,266, the amount is on the edge too), descriptions that are not descriptions (2,118). The new check
+moved 2,540 edges to their own line and dropped 759.
+
+**The multi-hop paths of the evaluation** (graph/ontology.md): h02 (African Salad II → utazi
+{*Gongronema latifolium*}), h04 (Baba Ganoush → paprika → Hungary) and h06 (Atama Soup → mudu palm fruits
+{*Elaeis guineensis*}) are complete. h01, h03 and h05 have the first hop only: the Self-rising Flour
+recipe came back as `MADE_FROM` from the recipe (rejected), and no `VARIANT_OF` of cinnamon or
+`MADE_FROM` of mixed spice was found. h07 has the second hop (Apple Pie II → McIntosh apples {4}); its
+`LINKS_TO` edge comes from the links table (Task 9). h08's sour cream is in the "Notes, tips, and
+variations" section, which is skipped.
+
+**Known limits.**
+- The model mixes up neighbouring facts outside ingredient lists too (`garlic -MADE_FROM-> tahini`), which
+  the line check does not cover.
+- A few ingredient-page descriptions are ingredient lines ("2 tablespoons Tahini or more, to taste").
+- Two Wikibooks ingredient pages, Egg and Tea (17 chunks), are in the dead-letter queue: on one chunk of
+  each the model never stops writing (still running after 15 minutes).
+- Merging names of one thing (Somali / Somalia, palm fruits / mudu palm fruits) is Task 9.
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -831,7 +920,8 @@ scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes),
                           query.py (question vector via an ai-worker job), hybrid.py (RRF fusion),
                           answer.py (prompt, citation check, refusal), asks.py (stored questions, answer job)
 scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules + LLM judge, reports
-scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check)
+scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check),
+                          extract.py (which chunks, extraction job), store.py (saving, stats, lookup)
 graph/ontology.md         the ontology: node and edge types, identity rules, provenance, trial on real chunks
 eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
