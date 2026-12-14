@@ -21,6 +21,12 @@
                                                    Phase 2: validate the done chunks again from the
                                                    model cache (after a rule change; no model call)
     python -m scraper.admin graph stats            Phase 2: extraction progress, nodes and edges per type
+    python -m scraper.admin graph resolve [--type T ...] [--threshold X] [--dry-run]
+                                                   Phase 2: merge the nodes that name one thing (rules, then
+                                                   close names decided by the model)
+    python -m scraper.admin graph links            Phase 2: LINKS_TO edges from the links table (no model)
+    python -m scraper.admin graph merges [--sample N] [--method M]
+                                                   Phase 2: the merges done (a random sample to check by hand)
     python -m scraper.admin graph node "utazi"     Phase 2: a node, its aliases and edges, with their pages
 """
 
@@ -220,6 +226,50 @@ def graph_recheck(site: str | None, docs: list[int] | None) -> None:
           f"nodes {sum(stats_before['nodes'].values())} -> {sum(after['nodes'].values())}")
 
 
+def graph_resolve(types: list[str] | None, threshold: float, dry_run: bool) -> None:
+    from .ai import get_chat_model, get_embedding_model
+    from .ai.cache import ModelCache
+    from .graph.resolve import Resolver
+    from .graph.store import GraphStore
+
+    store = GraphStore()
+    before = len(store.nodes(types))
+    resolver = Resolver(store, cache=ModelCache(), chat=get_chat_model(), embedder=get_embedding_model(),
+                        threshold=threshold, dry_run=dry_run)
+    result = resolver.run(types)
+    if dry_run:
+        for method, kept, merged in result.planned:
+            if method != "model":
+                print(f"  {method:<11} {merged!r} -> {kept!r}")
+        for d in result.decisions:
+            verdict = "MERGE" if d.same and d.words else "model" if d.same else "words" if d.words else "no"
+            print(f"  {verdict:<5} {d.score:.3f} {d.type:<10} {d.a!r} / {d.b!r}: {d.reason}")
+    merged = ", ".join(f"{m} {n}" for m, n in result.merged.items()) or "none"
+    print(f"{'would merge' if dry_run else 'merged'}: {merged}; renamed {result.renamed}; "
+          f"{result.edges_moved} edges moved; {result.embedded} names embedded; model asked about "
+          f"{result.asked} pairs ({result.from_cache} from the cache)")
+    if not dry_run:
+        print(f"nodes (not recipes): {before} -> {len(store.nodes(types))}")
+
+
+def graph_links() -> None:
+    from .graph.links import build_links
+    from .graph.store import GraphStore
+
+    r = build_links(GraphStore())
+    print(f"LINKS_TO from {r.pages} recipe pages: {r.edges} links ({r.to_recipe} to recipes, "
+          f"{r.to_ingredient} to ingredient pages)")
+
+
+def graph_merges(sample: int | None, method: str | None) -> None:
+    from .graph.store import GraphStore
+
+    for m in GraphStore().merges(sample=sample, method=method):
+        score = f" {m['score']:.3f}" if m["score"] is not None else ""
+        print(f"#{m['id']:<5} {m['type']:<10} {m['merged_name']!r} -> {m['kept_name']!r} "
+              f"[{m['method']}{score}, {m['edges_moved']} edges] {m['reason']}")
+
+
 def graph_stats() -> None:
     from .graph.extract import to_extract
     from .graph.store import GraphStore
@@ -237,6 +287,9 @@ def graph_stats() -> None:
           f"(aliases {stats['aliases']})")
     print("edges:", ", ".join(f"{t} {n}" for t, n in stats["edges"].items()) or "-",
           f"(evidence rows {stats['evidence']})")
+    if stats["merges"]:
+        print(f"merged nodes: {sum(stats['merges'].values())} (",
+              ", ".join(f"{m} {n}" for m, n in stats["merges"].items()), ")", sep="")
     if stats["reasons"]:
         print("most common reasons for a drop:")
         for why, n in stats["reasons"]:
@@ -308,6 +361,14 @@ def main(argv: list[str] | None = None) -> int:
     recheck.add_argument("--site")
     recheck.add_argument("--doc", type=int, nargs="+", help="only these document ids")
     graph.add_parser("stats")
+    resolve = graph.add_parser("resolve")
+    resolve.add_argument("--type", nargs="+", help="only these node types (Ingredient, Region, ...)")
+    resolve.add_argument("--threshold", type=float, default=0.85, help="cosine of two names to ask the model")
+    resolve.add_argument("--dry-run", action="store_true", help="show what would be merged, change nothing")
+    graph.add_parser("links")
+    merges = graph.add_parser("merges")
+    merges.add_argument("--sample", type=int, help="N random merges (for the check by hand)")
+    merges.add_argument("--method", help="spelling | generic | region | preparation | model")
     graph.add_parser("node").add_argument("name")
     args = parser.parse_args(argv)
 
@@ -318,6 +379,12 @@ def main(argv: list[str] | None = None) -> int:
             graph_extract(args.site, args.doc, args.limit)
         elif args.action == "recheck":
             graph_recheck(args.site, args.doc)
+        elif args.action == "resolve":
+            graph_resolve(args.type, args.threshold, args.dry_run)
+        elif args.action == "merges":
+            graph_merges(args.sample, args.method)
+        elif args.action == "links":
+            graph_links()
         else:
             graph_stats()
         return 0

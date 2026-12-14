@@ -74,25 +74,31 @@ Rules for edges:
    wrong answers to questions like "which two kinds of cinnamon...".
 6. **The same name in two types is two nodes.** "Ferment" the Technique and a hypothetical ingredient
    with that name are not merged.
-7. **Merging different names that are not listed as aliases** (spelling variants, "all-purpose flour" vs
-   "plain flour") is entity resolution (Task 9). Merges are decided by rules plus the embeddings and
-   checked by hand on 20 cases.
+7. **Merging different names that are not listed as aliases** (spelling variants, "corn starch" vs
+   "cornstarch", "Grated Cheddar Cheese" vs "cheddar cheese") is entity resolution (Task 9,
+   `scraper/graph/resolve.py`): rules for spelling, generic words, places and preparation words, then
+   close names (embeddings) that the model and a word check both call the same. Preparation is not
+   identity ("grated" moves to the recipe's edge), products are ("crushed tomatoes" stays). The merged
+   name becomes an alias; 20 merges are checked by hand in [`merges.md`](merges.md).
 
 ## Provenance
 
 Every node and every edge has at least one **evidence** row (`kg_evidence`): the chunk, the document
 version, the URL, the quote, the model and the prompt version that produced it. An answer from the graph
 can therefore always cite the page a fact came from, like the RAG answers do. When a page gets a new
-version, the evidence from its old version is removed; an edge with no evidence left is deleted (Task 9).
+version, the evidence from its old version is removed once the new one is extracted; an edge or node
+with no evidence left is deleted (Task 9). `LINKS_TO` edges are built from the links table; their evidence
+is the chunk holding the link text.
 
 ## Tables (PostgreSQL)
 
 | Table | One row per | Key columns |
 |---|---|---|
-| `kg_node` | node | `type`, `name`, `key` (normalized name, or URL for a Recipe), `properties` (JSON), `page_id` for Recipes; unique (type, key) |
+| `kg_node` | node | `type`, `name`, `key` (normalized name, or URL for a Recipe), `properties` (JSON), `page_id` for Recipes, `embedding` of the name (Task 9); unique (type, key) |
 | `kg_alias` | other name of a node | `node_id`, `type`, `key`, `alias`; unique (type, key) |
 | `kg_edge` | relationship | `source_id`, `target_id`, `type`, `properties` (JSON); unique (source, target, type); indexed on both ends for `WITH RECURSIVE` traversal |
 | `kg_evidence` | fact found in a chunk | `node_id` or `edge_id` (exactly one), `chunk_id`, `document_id`, `version`, `url`, `quote`, `model`, `prompt_version` |
+| `kg_merge` | node merged into another (Task 9) | `kept_id`, `kept_name`, `merged_name`, `method` (spelling, generic, region, preparation, model), `score`, `reason` |
 
 Deleting a chunk or a document version deletes its evidence (cascade).
 

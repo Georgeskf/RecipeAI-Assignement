@@ -51,6 +51,9 @@ UPGRADES = [
     "REFERENCES asks (id) ON DELETE CASCADE",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_dead_letter_ask ON dead_letters (job, ask_id) "
     "WHERE ask_id IS NOT NULL",
+    # Phase 2, Task 9: name vectors of the graph nodes (entity resolution; kg_merge is new: create_all)
+    f"ALTER TABLE kg_node ADD COLUMN IF NOT EXISTS embedding vector({EMBED_DIM})",
+    "ALTER TABLE kg_node ADD COLUMN IF NOT EXISTS embed_model varchar(128)",
 ]
 
 

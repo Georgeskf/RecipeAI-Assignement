@@ -1,5 +1,5 @@
-"""The knowledge graph in PostgreSQL (Phase 2, Task 8): save what was extracted from one chunk, list the
-chunks still to do, statistics.
+"""The knowledge graph in PostgreSQL (Phase 2, Tasks 8 and 9): save what was extracted from one chunk, list
+the chunks still to do, merge two nodes of one thing, statistics.
 
 Saving one chunk is one transaction and can run twice without changing anything:
 
@@ -8,9 +8,15 @@ Saving one chunk is one transaction and can run twice without changing anything:
        normalized name otherwise. A name that is a known alias finds the node it belongs to. Properties
        are merged: a value already stored is kept, a new one is added.
     3. aliases are added unless the name already belongs to another node (merging two nodes is Task 9)
-    4. every edge is found or created by (source, target, type), properties merged the same way
+    4. every edge is found or created by (source, target, type); its properties are updated, the latest
+       extraction wins (a new page version may change an amount)
     5. one evidence row per node and edge: chunk, document version, URL, quote, model, prompt version
     6. one kg_extraction row for the chunk (status, counts, what the validator dropped, time, tokens)
+
+Merging node B into node A (Task 9) is one transaction too: B's edges move to A (an edge A already has
+takes B's evidence and properties it lacks; an edge between A and B would point to itself and goes), B's
+evidence and aliases move to A, B's name becomes an alias of A, B is deleted and a kg_merge row records
+how it was decided.
 """
 
 from __future__ import annotations
@@ -18,12 +24,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import delete, func, literal, select, update
+from sqlalchemy import delete, func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from ..db.models import ChunkRow, Document, KgAlias, KgEdge, KgEvidence, KgExtraction, KgNode, Page
+from ..db.models import (
+    ChunkRow,
+    Document,
+    KgAlias,
+    KgEdge,
+    KgEvidence,
+    KgExtraction,
+    KgMerge,
+    KgNode,
+    Page,
+)
 from ..db.session import get_engine, session_scope
 from .ontology import RECIPE_ID, Validated, normalize_name
 
@@ -58,6 +74,15 @@ class ChunkInfo:
 
 
 @dataclass
+class NodeInfo:
+    id: int
+    type: str
+    name: str
+    key: str
+    evidence: int = 0                 # how many times a chunk said it: the better known name is kept
+
+
+@dataclass
 class Saved:
     nodes: int = 0
     edges: int = 0
@@ -67,6 +92,11 @@ class Saved:
 def _merged(new: dict, column):
     """JSON properties: what is stored wins, new keys are added."""
     return literal(new, type_=JSONB).op("||")(column)
+
+
+def _updated(new: dict, column):
+    """JSON properties: the latest extraction wins (a new page version says 3 cups instead of 2)."""
+    return column.op("||")(literal(new, type_=JSONB))
 
 
 class GraphStore:
@@ -187,8 +217,152 @@ class GraphStore:
         stmt = insert(KgEdge).values(source_id=source_id, target_id=target_id, type=type_,
                                      properties=properties, created_at=func.now())
         stmt = stmt.on_conflict_do_update(constraint="uq_kg_edge",
-                                          set_={"properties": _merged(properties, KgEdge.properties)})
+                                          set_={"properties": _updated(properties, KgEdge.properties)})
         return s.scalar(stmt.returning(KgEdge.id))
+
+    def retire_old_versions(self, document_id: int) -> int | None:
+        """Once the current version of a page is extracted: the evidence and kg_extraction rows of its
+        older versions go, and so do the edges and nodes no version proves any more. Returns the page id,
+        or None when `document_id` is not (or no longer) the page's current version."""
+        with session_scope(self.engine) as s:
+            page_id = s.scalar(select(Page.id).where(Page.current_document_id == document_id))
+            if page_id is None:
+                return None
+            old = select(Document.id).where(Document.page_id == page_id, Document.id != document_id)
+            before = s.execute(delete(KgEvidence).where(KgEvidence.document_id.in_(old))
+                               .returning(KgEvidence.node_id, KgEvidence.edge_id)).all()
+            s.execute(delete(KgExtraction).where(KgExtraction.document_id.in_(old)))
+            self._drop_unproven(s, {e for _, e in before if e}, {n for n, _ in before if n})
+            return page_id
+
+    # ------------------------------------------------------------------ entity resolution (Task 9)
+
+    def nodes(self, types: list[str] | None = None) -> list[NodeInfo]:
+        """Every node except Recipes (their identity is their URL, they are never merged)."""
+        n = KgNode
+        evidence = (select(func.count()).where(KgEvidence.node_id == n.id).correlate(n).scalar_subquery())
+        query = select(n.id, n.type, n.name, n.key, evidence).where(n.type != "Recipe").order_by(n.id)
+        if types:
+            query = query.where(n.type.in_(types))
+        with session_scope(self.engine) as s:
+            return [NodeInfo(*row) for row in s.execute(query)]
+
+    def aliases(self) -> dict[tuple[str, str], int]:
+        """(type, alias key) -> node id."""
+        with session_scope(self.engine) as s:
+            return {(t, k): i for t, k, i in s.execute(select(KgAlias.type, KgAlias.key, KgAlias.node_id))}
+
+    def missing_vectors(self, model: str) -> list[tuple[int, str]]:
+        """(id, name) of the nodes (not Recipes) without a vector of this model."""
+        n = KgNode
+        with session_scope(self.engine) as s:
+            return [tuple(r) for r in s.execute(
+                select(n.id, n.name).where(n.type != "Recipe")
+                .where(n.embedding.is_(None) | (n.embed_model != model)).order_by(n.id))]
+
+    def save_vectors(self, model: str, vectors: list[tuple[int, list[float]]]) -> None:
+        with session_scope(self.engine) as s:
+            for node_id, vector in vectors:
+                s.execute(update(KgNode).where(KgNode.id == node_id)
+                          .values(embedding=vector, embed_model=model))
+
+    def similar_pairs(self, threshold: float, *, types: list[str] | None = None, per_node: int = 5
+                      ) -> list[tuple[int, int, float]]:
+        """Pairs of nodes of one type whose names are close (cosine of the vectors >= threshold): each
+        node's `per_node` nearest neighbours, each pair once, the closest first."""
+        sql = text("""
+            SELECT a.id, b.id, 1 - (a.embedding <=> b.embedding)
+            FROM kg_node a
+            CROSS JOIN LATERAL (SELECT n.id, n.embedding FROM kg_node n
+                                WHERE n.type = a.type AND n.id <> a.id AND n.embedding IS NOT NULL
+                                ORDER BY n.embedding <=> a.embedding LIMIT :k) b
+            WHERE a.type <> 'Recipe' AND a.embedding IS NOT NULL
+              AND (CAST(:types AS text[]) IS NULL OR a.type = ANY(CAST(:types AS text[])))
+              AND 1 - (a.embedding <=> b.embedding) >= :threshold""")
+        with session_scope(self.engine) as s:
+            rows = s.execute(sql, {"k": per_node, "types": types, "threshold": threshold}).all()
+        pairs = {(min(a, b), max(a, b)): float(score) for a, b, score in rows}
+        return sorted(((a, b, score) for (a, b), score in pairs.items()), key=lambda p: (-p[2], p[0], p[1]))
+
+    def merge(self, keep_id: int, merge_id: int, *, method: str, score: float | None = None, reason: str = "",
+              preparation: str | None = None) -> int | None:
+        """Merge node `merge_id` into `keep_id` (see the module doc). Returns the number of edges moved,
+        or None when there is nothing to merge (a node is gone, the same node, other types, a Recipe).
+        `preparation`: the words taken off the merged name ('grated'), given to its USES edges."""
+        with session_scope(self.engine) as s:
+            keep, gone = s.get(KgNode, keep_id), s.get(KgNode, merge_id)
+            if keep is None or gone is None or keep_id == merge_id or keep.type != gone.type \
+                    or keep.type == "Recipe":
+                return None
+            moved = 0
+            edges = list(s.scalars(select(KgEdge).where((KgEdge.source_id == merge_id)
+                                                        | (KgEdge.target_id == merge_id))))
+            for edge in edges:
+                moved += 1
+                source = keep_id if edge.source_id == merge_id else edge.source_id
+                target = keep_id if edge.target_id == merge_id else edge.target_id
+                properties = dict(edge.properties)
+                if preparation and edge.target_id == merge_id and edge.type == "USES" \
+                        and not properties.get("preparation"):
+                    properties["preparation"] = preparation
+                if source == target:
+                    s.delete(edge)                       # an edge between the two names of one thing
+                    s.flush()
+                    continue
+                other = s.scalar(select(KgEdge).where(KgEdge.source_id == source, KgEdge.target_id == target,
+                                                      KgEdge.type == edge.type))
+                if other is None:
+                    edge.source_id, edge.target_id, edge.properties = source, target, properties
+                else:
+                    other.properties = {**properties, **other.properties}
+                    s.execute(update(KgEvidence).where(KgEvidence.edge_id == edge.id)
+                              .values(edge_id=other.id))
+                    s.delete(edge)
+                s.flush()
+            s.execute(update(KgEvidence).where(KgEvidence.node_id == merge_id).values(node_id=keep_id))
+            s.execute(update(KgAlias).where(KgAlias.node_id == merge_id).values(node_id=keep_id))
+            keep.properties = {**gone.properties, **keep.properties}
+            name, key = gone.name, gone.key
+            s.delete(gone)
+            s.flush()
+            self._resolved_alias(s, keep, name, key)
+            s.add(KgMerge(type=keep.type, kept_id=keep.id, kept_name=keep.name, merged_name=name,
+                          merged_key=key, method=method, score=score, reason=reason, edges_moved=moved))
+            return moved
+
+    def rename(self, node_id: int, name: str, *, method: str, reason: str = "") -> bool:
+        """Give a node its proper name ('Korean Cuisine' -> Korea) when no node has that name yet."""
+        key = normalize_name(name)
+        with session_scope(self.engine) as s:
+            node = s.get(KgNode, node_id)
+            if node is None or node.key == key or s.scalar(select(KgNode.id).where(
+                    KgNode.type == node.type, KgNode.key == key)) or s.scalar(select(KgAlias.id).where(
+                    KgAlias.type == node.type, KgAlias.key == key, KgAlias.node_id != node_id)):
+                return False
+            s.execute(delete(KgAlias).where(KgAlias.node_id == node_id, KgAlias.key == key))
+            old_name, old_key = node.name, node.key
+            node.name, node.key = name, key
+            s.flush()
+            self._resolved_alias(s, node, old_name, old_key)
+            s.add(KgMerge(type=node.type, kept_id=node.id, kept_name=name, merged_name=old_name,
+                          merged_key=old_key, method=method, reason=reason))
+            return True
+
+    @staticmethod
+    def _resolved_alias(s: Session, node: KgNode, name: str, key: str) -> None:
+        s.execute(insert(KgAlias).values(node_id=node.id, type=node.type, alias=name, key=key,
+                                         source="resolved").on_conflict_do_nothing(constraint="uq_kg_alias"))
+
+    def merges(self, *, sample: int | None = None, method: str | None = None) -> list[dict[str, Any]]:
+        """The merges done, newest first, or `sample` of them at random (for the check by hand)."""
+        m = KgMerge
+        query = select(m.id, m.type, m.kept_id, m.kept_name, m.merged_name, m.method, m.score, m.reason,
+                       m.edges_moved)
+        if method:
+            query = query.where(m.method == method)
+        query = query.order_by(func.random()).limit(sample) if sample else query.order_by(m.id.desc())
+        with session_scope(self.engine) as s:
+            return [dict(row._mapping) for row in s.execute(query)]
 
     # ------------------------------------------------------------------ statistics and lookup
 
@@ -212,10 +386,13 @@ class GraphStore:
                 .order_by(func.count().desc()).limit(12)).all()
             aliases = s.scalar(select(func.count()).select_from(KgAlias))
             evidence = s.scalar(select(func.count()).select_from(KgEvidence))
+            merges = s.execute(select(KgMerge.method, func.count()).group_by(KgMerge.method)
+                               .order_by(func.count().desc())).all()
         return {"sites": [dict(zip(("site", "chunks", "bad_json", "nodes", "edges", "rejected", "seconds",
                                     "input_tokens", "output_tokens", "cached"), row, strict=True))
                           for row in per_site],
                 "nodes": dict(nodes), "edges": dict(edges), "aliases": aliases, "evidence": evidence,
+                "merges": dict(merges),
                 "reasons": [(why, n) for why, n in reasons]}
 
     def find(self, name: str, limit: int = 5) -> list[dict[str, Any]]:

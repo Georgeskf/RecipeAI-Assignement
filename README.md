@@ -35,7 +35,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 6. Evaluation: 30 questions, Recall@5, LLM judge + hand check | ✅ done |
 | 7. Ontology: node / edge types, identity rules, graph tables, extraction check | ✅ done |
 | 8. Graph extraction: queued per page, validated, saved with evidence, resumable | ✅ done |
-| 9. Entity resolution and updates | planned |
+| 9. Entity resolution, LINKS_TO edges, graph updates on new versions | ✅ done |
 | 10. Graph retrieval | planned |
 | 11. UI: Ask page and graph view | planned |
 | 12. RAG vs GraphRAG comparison, bonuses | planned |
@@ -815,7 +815,7 @@ moved 2,540 edges to their own line and dropped 759.
 {*Elaeis guineensis*}) are complete. h01, h03 and h05 have the first hop only: the Self-rising Flour
 recipe came back as `MADE_FROM` from the recipe (rejected), and no `VARIANT_OF` of cinnamon or
 `MADE_FROM` of mixed spice was found. h07 has the second hop (Apple Pie II → McIntosh apples {4}); its
-`LINKS_TO` edge comes from the links table (Task 9). h08's sour cream is in the "Notes, tips, and
+`LINKS_TO` edge comes from the links table (added in Task 9, below). h08's sour cream is in the "Notes, tips, and
 variations" section, which is skipped.
 
 **Known limits.**
@@ -824,7 +824,64 @@ variations" section, which is skipped.
 - A few ingredient-page descriptions are ingredient lines ("2 tablespoons Tahini or more, to taste").
 - Two Wikibooks ingredient pages, Egg and Tea (17 chunks), are in the dead-letter queue: on one chunk of
   each the model never stops writing (still running after 15 minutes).
-- Merging names of one thing (Somali / Somalia, palm fruits / mudu palm fruits) is Task 9.
+- Merging names of one thing (Somali / Somalia, palm fruits / mudu palm fruits) is Task 9, below.
+
+## Phase 2: entity resolution and graph updates (Task 9)
+
+**Entity resolution** ([`scraper/graph/resolve.py`](scraper/graph/resolve.py)) merges the nodes that name
+one thing: "cornstarch" and "corn starch", "Grated Cheddar Cheese" and "cheddar cheese", "Mexican cuisine"
+and "Mexico", "broiled" and "broiling". Recipes are never merged (their identity is their page).
+
+| Step | What it merges | Example |
+|---|---|---|
+| spelling | the same name without accents, punctuation and spaces, every word singular | crème fraîche / creme fraiche |
+| generic | a name plus a generic word; for regions, people and cuisine names to the place | vegan cuisine -> vegan, Nigerian -> Nigeria |
+| preparation | an ingredient plus preparation words; the words go to the recipe's `USES` edge | Grated nutmeg -> nutmeg {preparation: grated} |
+| model | close names (bge-m3 vectors of the names, cosine >= 0.85, stored in `kg_node.embedding`), when the model **and** a word check agree | Allspice ground / ground allspice |
+
+The word check is there because the local 7B model alone says "the same" far too often: in a dry run it
+accepted 478 of 605 close pairs, among them canned chicken / canned beef and celery salt / celery seed.
+With both checks 163 passed. A pair where one name is the other plus words (onion / red onion) is never
+merged: a more specific name is another thing.
+
+A merge is one transaction: the edges move to the kept node (an edge both had keeps both evidence rows),
+evidence and aliases move, the merged name becomes an alias (`source = resolved`, so a later extraction
+of that name lands on the kept node), and a `kg_merge` row records the method, cosine and reason. The
+model's answers go through the cache: a second run asks nothing again and merges nothing new.
+
+**Result:** 363 merges and 4 regions renamed in 2 minutes (the model's 605 answers had been cached by the
+dry run, about 10 minutes): non-recipe nodes 4,572 -> 4,209, aliases 115 -> 482. 20 random merges checked
+by hand: **19 correct** ([`graph/merges.md`](graph/merges.md)); the wrong one is "South(east) Asia" ->
+Southeast Asia, and the check also found vanillin -> vanilla.
+
+**LINKS_TO edges** ([`scraper/graph/links.py`](scraper/graph/links.py)) come from the Phase 1 links table,
+without the model: a recipe page linking to another recipe page or to a Wikibooks ingredient page. Their
+evidence is the chunk holding the link text. 1,898 edges (38 to recipes, 1,860 to ingredient pages);
+they complete h07: Apple Pie I -LINKS_TO-> Apple Pie II -USES-> McIntosh apples {4}.
+
+**New page versions.** The graph follows the crawler:
+
+1. a re-crawl saves a new version; its index job (Task 3) chunks and embeds it, then queues its
+   extraction job;
+2. the new version's chunks are extracted; on an edge both versions have, the new amount wins;
+3. when every chunk is done, the older versions' evidence and `kg_extraction` rows are deleted, edges and
+   nodes no version proves any more go, and the page's `LINKS_TO` edges are rebuilt. Until then the old
+   facts stay, so a question never finds the recipe empty.
+
+Live, on the editable demo site: "3 tablespoons tahini" changed to 5 and the garlic line replaced by
+"1 teaspoon ground cumin", then an incremental crawl. One minute later the graph had
+`Hummus -USES-> tahini {5 tablespoon}` and `-USES-> cumin`, no garlic edge, and all of the recipe's
+evidence on the new version (the page was then restored the same way).
+
+```bash
+docker compose exec api python -m scraper.admin graph resolve --dry-run   # what would be merged, and why
+docker compose exec api python -m scraper.admin graph resolve             # merge
+docker compose exec api python -m scraper.admin graph merges --sample 20  # random merges, to check by hand
+docker compose exec api python -m scraper.admin graph links               # LINKS_TO from the links table
+```
+
+New entities from later crawls are merged by running `graph resolve` again: it looks at every pair
+again, but the pairs already decided come from the cache, so only new names are sent to the model.
 
 ## Configuration
 
@@ -921,8 +978,10 @@ scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes),
                           answer.py (prompt, citation check, refusal), asks.py (stored questions, answer job)
 scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules + LLM judge, reports
 scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check),
-                          extract.py (which chunks, extraction job), store.py (saving, stats, lookup)
+                          extract.py (which chunks, extraction job), store.py (saving, merging, stats,
+                          lookup), resolve.py (entity resolution), links.py (LINKS_TO, new versions)
 graph/ontology.md         the ontology: node and edge types, identity rules, provenance, trial on real chunks
+graph/merges.md           entity resolution: 20 merges checked by hand
 eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)

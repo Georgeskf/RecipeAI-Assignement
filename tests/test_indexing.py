@@ -117,10 +117,13 @@ def test_the_job_indexes_and_is_idempotent(db_engine, embedder, monkeypatch):
     monkeypatch.setattr(ai_tasks, "ChunkStore", lambda: ChunkStore(db_engine))
     monkeypatch.setattr(ai_tasks, "ModelCache", lambda: ModelCache(db_engine))
     monkeypatch.setattr(ai_tasks, "get_embedding_model", lambda settings: embedder)
+    queued = []
+    monkeypatch.setattr(ai_tasks.extract_document, "apply_async", lambda args: queued.append(args))
     first = ai_tasks.index_document.run(doc)
     assert first["embedded"] == len(vectors(db_engine, doc)) and set(first["chunked"]) == {"sections", "windows"}
     assert ai_tasks.index_document.run(doc)["embedded"] == 0              # redelivered: nothing new
     assert ai_tasks.index_document.run(999_999)["embedded"] == 0          # unknown document
+    assert queued == [[doc]]                                              # its graph extraction (Task 9)
 
 
 # --------------------------------------------------------------------------- vector search
