@@ -214,3 +214,18 @@ def test_a_more_specific_name_is_never_asked_and_dry_run_changes_nothing(db_engi
         assert s.scalar(select(func.count()).select_from(KgNode)) == 5          # recipe + 4: nothing merged
         assert s.scalar(select(func.count()).select_from(KgMerge)) == 0
 
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("Boneless Chicken", "Chicken Boneless", True), ("broiled", "broiling", True),
+    ("shredded monterey jack cheese", "shredded Monterrey Jack cheese", True),
+    ("powdered milk", "milk powder", True), ("Plain Non-fat Yogurt", "Plain Yogurt Nonfat", True),
+    ("canned chicken", "canned beef", False), ("celery salt", "celery seed", False),
+    ("cold water", "cool water", False), ("bleached flour", "unbleached flour", False),
+    ("medium pot with lid", "large pot with lid", False), ("White Or Yellow Onion", "Red Or White Onion", False),
+])
+def test_the_word_check_next_to_the_model(a, b, same):
+    """The model alone says "same" for most close names (canned chicken / canned beef): a merge also needs
+    the same words, up to spelling, order and word form."""
+    from scraper.graph.resolve import same_words
+    assert same_words(a, b) is same

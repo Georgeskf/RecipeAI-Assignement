@@ -20,9 +20,17 @@ Three rules first, which need no model:
 
 Then the names' vectors (bge-m3, stored in kg_node.embedding) give candidate pairs of one type whose
 names are close (cosine >= threshold). Close names are often different things (green / yellow bell
-pepper, sesame oil / sesame seeds), so the vector only proposes: the model decides each pair with
-prompts/resolve.txt, through the model cache (a second run asks nothing again). Pairs where one name is
-the other plus words (onion / red onion) are not asked: a more specific name is another thing.
+pepper, sesame oil / sesame seeds), so the vector only proposes. Pairs where one name is the other plus
+words (onion / red onion) are not considered: a more specific name is another thing. Two checks decide:
+
+    the words     after spelling, word order and word forms, the two names have the same words
+                  (Boneless Chicken / Chicken Boneless, broiled / broiling, Monterey / Monterrey Jack,
+                  powdered milk / milk powder); a word left over may only be a preparation word
+    the model     prompts/resolve.txt, through the model cache (a second run asks nothing again)
+
+Both must say yes. The local 7B model alone says "same" far too often (on the live graph: 478 of 605
+close pairs, among them canned chicken / canned beef and celery salt / celery seed), and the word check
+alone would merge some pairs the model rightly refuses.
 
 Merging keeps the node said most often (then the shorter name); see GraphStore.merge. Every merge is a
 kg_merge row with its method and reason, to be checked by hand.
@@ -32,10 +40,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 
 from ..ai import ChatModel, EmbeddingModel
 from ..ai.cache import ModelCache
@@ -48,8 +58,9 @@ log = logging.getLogger(__name__)
 THRESHOLD = 0.85            # cosine of two names: under it, almost never the same thing (trial, Task 9)
 BATCH = 256
 
-# Leading (or after a comma) words that only say how an ingredient is cut or prepared.
-PREPARATION = set("""chopped diced minced sliced grated shredded crushed peeled cubed halved quartered
+# Leading (or after a comma) words that only say how an ingredient is cut or prepared. Not "crushed":
+# crushed tomatoes and crushed red pepper are products of their own.
+PREPARATION = set("""chopped diced minced sliced grated shredded peeled cubed halved quartered
 julienned mashed beaten melted softened drained rinsed trimmed seeded pitted cored finely coarsely
 roughly thinly freshly lightly packed sifted cooked""".split())
 
@@ -121,6 +132,46 @@ def preparation_base(name: str) -> tuple[str, str] | None:
     return " ".join(words), " ".join(before + after)
 
 
+_FILLER = {"and", "or", "of", "the", "a", "with", "for"}
+_ENDINGS = ("ations", "ation", "ings", "ing", "ed", "es", "s", "e")
+
+
+def _stem(word: str) -> str:
+    for ending in _ENDINGS:
+        if word.endswith(ending) and len(word) - len(ending) >= 3:
+            return word[:-len(ending)]
+    return word
+
+
+def _close(a: str, b: str) -> bool:
+    """One word in two forms or spellings: broiled / broiling, monterey / monterrey, pineappple /
+    pineapple. Not: cold / cool, bleached / unbleached, salt / seed."""
+    sa, sb = _stem(a), _stem(b)
+    if sa == sb:
+        return True
+    return len(os.path.commonprefix([sa, sb])) >= 4 and SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
+def same_words(a: str, b: str) -> bool:
+    """The two names have the same words, up to spelling, order and word form; a word left over may only
+    be a preparation word (Boneless Chicken / chicken boneless, Shredded Boneless Chicken / boneless
+    chicken). 'non-fat' and 'nonfat' are the same."""
+    left = [w for w in _words(a) if w not in _FILLER]
+    right = [w for w in _words(b) if w not in _FILLER]
+    if not left or not right:
+        return False
+    for word in list(left):
+        match = next((w for w in right if _close(word, w)), None)
+        if match is not None:
+            left.remove(word)
+            right.remove(match)
+    rest_left = [w for w in left if w not in PREPARATION]
+    rest_right = [w for w in right if w not in PREPARATION]
+    if rest_left and rest_right and _close("".join(rest_left), "".join(rest_right)):
+        return True                                             # non fat / nonfat
+    return not rest_left and not rest_right
+
+
 def _best(a: NodeInfo, b: NodeInfo) -> tuple[NodeInfo, NodeInfo]:
     """(kept, merged): the name said most often, then the shorter one, then the older node."""
     keep = min((a, b), key=lambda n: (-n.evidence, len(n.name), n.id))
@@ -139,14 +190,16 @@ class Decision:
     a: str
     b: str
     score: float
-    same: bool
+    same: bool                    # the model
     reason: str
     cached: bool
+    words: bool = False           # the word check
 
 
 @dataclass
 class ResolveResult:
     merged: Counter = field(default_factory=Counter)        # per method
+    planned: list[tuple[str, str, str]] = field(default_factory=list)   # (method, kept, merged name)
     renamed: int = 0
     edges_moved: int = 0
     embedded: int = 0
@@ -176,12 +229,14 @@ class Resolver:
                reason: str = "", preparation: str | None = None) -> bool:
         if self.dry_run:
             self.result.merged[method] += 1
+            self.result.planned.append((method, keep.name, gone.name))
             return True
         moved = self.store.merge(keep.id, gone.id, method=method, score=score, reason=reason,
                                  preparation=preparation)
         if moved is None:
             return False
         self.result.merged[method] += 1
+        self.result.planned.append((method, keep.name, gone.name))
         self.result.edges_moved += moved
         keep.evidence += gone.evidence
         return True
@@ -282,11 +337,12 @@ class Resolver:
             if _more_specific(a.name, b.name) or loose_key(a.name) == loose_key(b.name):
                 continue
             same, reason, cached = self.decide(a, b)
+            words = same_words(a.name, b.name)
             self.result.asked += 1
             self.result.from_cache += cached
             self.result.decisions.append(Decision(a.type, a.name, b.name, round(score, 3), same, reason,
-                                                  cached))
-            if same:
+                                                  cached, words))
+            if same and words:
                 keep, gone = _best(a, b)
                 if self._merge(keep, gone, "model", score=round(score, 3), reason=reason):
                     if not self.dry_run:
