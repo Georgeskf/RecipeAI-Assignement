@@ -8,7 +8,8 @@ Saving one chunk is one transaction and can run twice without changing anything:
        normalized name otherwise. A name that is a known alias finds the node it belongs to. Properties
        are merged: a value already stored is kept, a new one is added.
     3. aliases are added unless the name already belongs to another node (merging two nodes is Task 9)
-    4. every edge is found or created by (source, target, type), properties merged the same way
+    4. every edge is found or created by (source, target, type); its properties are updated, the latest
+       extraction wins (a new page version may change an amount)
     5. one evidence row per node and edge: chunk, document version, URL, quote, model, prompt version
     6. one kg_extraction row for the chunk (status, counts, what the validator dropped, time, tokens)
 
@@ -91,6 +92,11 @@ class Saved:
 def _merged(new: dict, column):
     """JSON properties: what is stored wins, new keys are added."""
     return literal(new, type_=JSONB).op("||")(column)
+
+
+def _updated(new: dict, column):
+    """JSON properties: the latest extraction wins (a new page version says 3 cups instead of 2)."""
+    return column.op("||")(literal(new, type_=JSONB))
 
 
 class GraphStore:
@@ -211,8 +217,23 @@ class GraphStore:
         stmt = insert(KgEdge).values(source_id=source_id, target_id=target_id, type=type_,
                                      properties=properties, created_at=func.now())
         stmt = stmt.on_conflict_do_update(constraint="uq_kg_edge",
-                                          set_={"properties": _merged(properties, KgEdge.properties)})
+                                          set_={"properties": _updated(properties, KgEdge.properties)})
         return s.scalar(stmt.returning(KgEdge.id))
+
+    def retire_old_versions(self, document_id: int) -> int | None:
+        """Once the current version of a page is extracted: the evidence and kg_extraction rows of its
+        older versions go, and so do the edges and nodes no version proves any more. Returns the page id,
+        or None when `document_id` is not (or no longer) the page's current version."""
+        with session_scope(self.engine) as s:
+            page_id = s.scalar(select(Page.id).where(Page.current_document_id == document_id))
+            if page_id is None:
+                return None
+            old = select(Document.id).where(Document.page_id == page_id, Document.id != document_id)
+            before = s.execute(delete(KgEvidence).where(KgEvidence.document_id.in_(old))
+                               .returning(KgEvidence.node_id, KgEvidence.edge_id)).all()
+            s.execute(delete(KgExtraction).where(KgExtraction.document_id.in_(old)))
+            self._drop_unproven(s, {e for _, e in before if e}, {n for n, _ in before if n})
+            return page_id
 
     # ------------------------------------------------------------------ entity resolution (Task 9)
 

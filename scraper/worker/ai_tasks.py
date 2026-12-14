@@ -5,7 +5,8 @@
                                 `scraper.admin models check`.
     recipeai.ai.chunk_document  cut one document version into chunks, both schemes (Task 2)
     recipeai.ai.index_document  chunk one document version if needed and embed its chunks (Task 3). Queued
-                                by `rag index` and by the crawl job for every new or changed version.
+                                by `rag index` and by the crawl job for every new or changed version; a
+                                version it chunked gets an extract job (Task 9: the graph follows changes).
     recipeai.ai.embed_query     embed a search question (Task 4). The API waits for the answer on a Redis
                                 list (scraper/rag/query.py); no retry: the person searching is waiting, so an
                                 error is reported at once, and a message older than the wait expires unread.
@@ -14,7 +15,9 @@
     recipeai.ai.judge           grade an answer against a reference answer (Task 6 evaluation); the verdict
                                 goes to the Redis list ai:judge:{id}.
     recipeai.ai.extract_document  extract the knowledge graph from the chunks of one document version
-                                (Task 8, scraper/graph/extract.py). Queued by `graph extract`.
+                                (Task 8, scraper/graph/extract.py). Queued by `graph extract` and after
+                                indexing a new version. When it is done, the page's older versions are
+                                retired and its LINKS_TO edges rebuilt (Task 9, scraper/graph/links.py).
 
 Retryable model errors (Ollama busy or restarting, timeouts) are retried with the same exponential backoff
 and jitter as the crawl jobs (scraper/backoff.py). An index job that still fails after MAX_RETRIES (or fails
@@ -35,6 +38,7 @@ from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
 from ..graph.extract import extract_document as run_extraction
+from ..graph.links import finish_version
 from ..graph.store import GraphStore
 from ..jobs import CrawlStore
 from ..rag import indexing
@@ -116,6 +120,8 @@ def index_document(self, document_id: int) -> dict:
         return {"document_id": document_id, "dead_letter": str(exc)}
     log.info("document %s indexed: %s new chunks, %d vectors (%d from the model, %d from the cache)",
              document_id, result.chunked or "no", result.embedded, result.sent_to_model, result.from_cache)
+    if result.chunked:
+        extract_document.apply_async(args=[document_id])     # a new version: its graph facts (Task 9)
     return {"document_id": document_id, "chunked": result.chunked, "embedded": result.embedded,
             "sent_to_model": result.sent_to_model, "from_cache": result.from_cache}
 
@@ -214,8 +220,9 @@ def judge(self, request_id: str, question: str, reference: str, answer_text: str
 def extract_document(self, document_id: int) -> dict:
     """Idempotent: chunks already extracted with the current prompt are skipped, so a retried or
     redelivered job continues with the chunks that are left."""
+    store = GraphStore()
     try:
-        result = run_extraction(document_id, store=GraphStore(), cache=ModelCache(),
+        result = run_extraction(document_id, store=store, cache=ModelCache(),
                                 chat=get_chat_model(get_settings()))
     except ModelError as exc:
         if exc.retryable and self.request.retries < MAX_RETRIES:
@@ -229,6 +236,9 @@ def extract_document(self, document_id: int) -> dict:
              "%d edges, %d dropped, %d bad JSON, %.1f s", document_id, result.chunks, result.skipped,
              result.already, result.from_cache, result.nodes, result.edges, result.rejected, result.bad_json,
              result.seconds)
+    links = finish_version(store, document_id)       # a new page version replaces the old one's facts
+    if links is not None:
+        log.info("document %s: older versions retired, %d LINKS_TO edges", document_id, links.edges)
     return {"document_id": document_id, "chunks": result.chunks, "nodes": result.nodes,
             "edges": result.edges, "rejected": result.rejected, "bad_json": result.bad_json}
 
