@@ -28,6 +28,8 @@
     python -m scraper.admin graph merges [--sample N] [--method M]
                                                    Phase 2: the merges done (a random sample to check by hand)
     python -m scraper.admin graph node "utazi"     Phase 2: a node, its aliases and edges, with their pages
+    python -m scraper.admin graph ask "Where does the grain in Canjeero come from?" [--site S]
+                                                   Phase 2: a GraphRAG answer, with the facts it used
 """
 
 from __future__ import annotations
@@ -169,13 +171,13 @@ def rag_search(question: str, site: str | None, scheme: str, mode: str, k: int) 
         print("nothing found (for vector search, run rag index first)")
 
 
-def rag_ask(question: str, site: str | None, k: int | None, timeout_s: float = 300) -> int:
+def rag_ask(question: str, site: str | None, k: int | None, timeout_s: float = 300, mode: str = "rag") -> int:
     from .api.routes.ask import publish, wait_for_answer
     from .rag.asks import AskStore
     from .settings import get_settings
 
     store = AskStore()
-    ask_id = store.create(question, site=site, k=k or get_settings().ask_k, username="admin-cli")
+    ask_id = store.create(question, mode=mode, site=site, k=k or get_settings().ask_k, username="admin-cli")
     publish(ask_id)
     print(f"question {ask_id} queued for an ai-worker...")
     wait_for_answer(ask_id, timeout_s)
@@ -259,6 +261,31 @@ def graph_links() -> None:
     r = build_links(GraphStore())
     print(f"LINKS_TO from {r.pages} recipe pages: {r.edges} links ({r.to_recipe} to recipes, "
           f"{r.to_ingredient} to ingredient pages)")
+
+
+def graph_ask(question: str, site: str | None, show: int) -> None:
+    from .ai import get_chat_model, get_embedding_model
+    from .ai.cache import ModelCache
+    from .db.session import get_engine
+    from .graph.answer import ask_graph
+    from .settings import get_settings
+
+    answer, found = ask_graph(question, engine=get_engine(), cache=ModelCache(), chat=get_chat_model(),
+                              embedder=get_embedding_model(), site=site, k=get_settings().ask_k)
+    print("recipes named:", ", ".join(r.name for r in found.recipes) or "-",
+          "| mentioned:", ", ".join(m.name for m in found.mentioned) or "-",
+          f"| {found.edges_walked} edges walked, {len(found.facts)} facts")
+    for source in answer.sources[:show]:
+        if source.get("kind") == "fact":
+            print(f"  [{source['n']}] hop {source['hops']} {source['score']:5.2f}  {source['text']}")
+        else:
+            print(f"  [{source['n']}] passage  {' > '.join(source['heading_path'])}")
+    print(f"\n{answer.answer}\n")
+    for c in answer.citations:
+        print(f"[{c.n}] {c.excerpt}\n    {c.url} (v{c.version})")
+    print(f"\n{'refused' if answer.refused else 'answered'} in {answer.seconds:.1f} s"
+          f"{' (from the cache)' if answer.cached else ''}, "
+          f"{answer.input_tokens}+{answer.output_tokens} tokens")
 
 
 def graph_merges(sample: int | None, method: str | None) -> None:
@@ -366,6 +393,10 @@ def main(argv: list[str] | None = None) -> int:
     resolve.add_argument("--threshold", type=float, default=0.85, help="cosine of two names to ask the model")
     resolve.add_argument("--dry-run", action="store_true", help="show what would be merged, change nothing")
     graph.add_parser("links")
+    gask = graph.add_parser("ask")
+    gask.add_argument("question")
+    gask.add_argument("--site")
+    gask.add_argument("--show", type=int, default=15, help="sources to print (facts, then passages)")
     merges = graph.add_parser("merges")
     merges.add_argument("--sample", type=int, help="N random merges (for the check by hand)")
     merges.add_argument("--method", help="spelling | generic | region | preparation | model")
@@ -385,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
             graph_merges(args.sample, args.method)
         elif args.action == "links":
             graph_links()
+        elif args.action == "ask":
+            graph_ask(args.question, args.site, args.show)
         else:
             graph_stats()
         return 0

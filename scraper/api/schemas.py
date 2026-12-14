@@ -269,7 +269,8 @@ class HybridResults(BaseModel):
 
 class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=500, examples=["How much tahini goes in hummus?"])
-    mode: Literal["rag", "graph"] = Field("rag", description="rag: chunks from hybrid search; graph: Task 10")
+    mode: Literal["rag", "graph"] = Field(
+        "rag", description="rag: chunks from hybrid search; graph: knowledge graph facts + the best passages")
     site: str | None = Field(None, description="only sources from this site")
     scheme: Literal["sections", "windows"] = "sections"
     k: int | None = Field(None, ge=1, le=20, description="chunks given to the LLM (default ASK_K)")

@@ -369,9 +369,12 @@ def test_ask_without_a_worker_replies_202_and_can_be_polled(api, monkeypatch):
     assert api.get("/ask/nope", headers=api.viewer).status_code == 404
 
 
-def test_ask_rejects_graph_mode_for_now_and_bad_input(api):
-    assert api.post("/ask", json={"question": "What is hummus?", "mode": "graph"},
-                    headers=api.viewer).status_code == 501
+def test_ask_takes_graph_mode_and_rejects_bad_input(api, monkeypatch):
+    monkeypatch.setattr("scraper.api.routes.ask.publish", lambda ask_id: None)   # nobody answers
+    r = api.post("/ask?wait=0", json={"question": "What is hummus?", "mode": "graph"}, headers=api.viewer)
+    assert r.status_code == 202 and api.get(f"/ask/{r.json()['id']}", headers=api.viewer).json()["mode"] == "graph"
+    assert api.post("/ask", json={"question": "What is hummus?", "mode": "maps"},
+                    headers=api.viewer).status_code == 422
     assert api.post("/ask", json={"question": ""}, headers=api.viewer).status_code == 422
     assert api.post("/ask", json={"question": "What is hummus?", "k": 99}, headers=api.viewer).status_code == 422
     assert api.post("/ask", json={"question": "What is hummus?"}).status_code == 401
