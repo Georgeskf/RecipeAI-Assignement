@@ -44,7 +44,8 @@ def format_sources(facts: Sequence[Fact], passages: Sequence[HybridHit]) -> str:
 
 def _fact_row(n: int, f: Fact) -> dict:
     return {"n": n, "kind": "fact", "text": f.text, "quote": f.quote, "chunk_id": f.chunk_id,
-            "document_id": f.document_id, "url": f.url, "version": f.version, "hops": f.hops,
+            "document_id": f.document_id, "url": f.url, "version": f.version, "heading_path": f.heading_path,
+            "hops": f.hops,
             "score": round(f.score, 3), "edge_id": f.edge_id, "node_id": f.node_id}
 
 

@@ -289,14 +289,21 @@ class Citation(BaseModel):
 
 class Source(BaseModel):
     n: int
-    chunk_id: int
+    kind: Literal["passage", "fact"] = Field("passage", description="a chunk of hybrid search, or a graph "
+                                                                  "fact (mode=graph)")
+    chunk_id: int = Field(description="the chunk the passage is, or the fact was extracted from")
     document_id: int
     url: str
     version: int
-    heading_path: list[str]
+    heading_path: list[str] = []
     score: float
-    keyword_rank: int | None
-    vector_rank: int | None
+    keyword_rank: int | None = None
+    vector_rank: int | None = None
+    text: str | None = Field(None, description="fact: the sentence ('Apple Pie II uses 4 McIntosh apples')")
+    quote: str | None = Field(None, description="fact: what the page says")
+    hops: int | None = Field(None, description="fact: edges from the recipe the question names")
+    edge_id: int | None = None
+    node_id: int | None = None
 
 
 class AskOut(BaseModel):
@@ -310,7 +317,8 @@ class AskOut(BaseModel):
     answer: str | None = Field(None, description="with [n] markers pointing to the citations")
     refused: bool | None = Field(None, description="true when the sources do not contain the answer")
     citations: list[Citation] = []
-    sources: list[Source] = Field([], description="every chunk given to the LLM, with its search ranks")
+    sources: list[Source] = Field([], description="every source given to the LLM: chunks with their search "
+                                                  "ranks, and in mode=graph the graph facts first")
     dropped_citations: int = Field(0, description="[n] markers removed: they pointed to no retrieved source")
     model: str | None = None
     prompt_version: str | None = None
