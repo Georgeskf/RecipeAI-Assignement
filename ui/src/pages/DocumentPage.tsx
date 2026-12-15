@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { DocumentDetail, PageRaw, VersionHistory } from "../api";
+import { withQuery, type DocumentDetail, type GraphNodeHit, type PageRaw, type VersionHistory } from "../api";
 import { useAuth } from "../auth";
 import Blocks from "../components/Blocks";
 import FieldValue from "../components/FieldValue";
@@ -15,6 +15,13 @@ export default function DocumentPage() {
   const { get } = useAuth();
   const doc = usePoll(() => get<DocumentDetail>(`/documents/${id}`), null, [id]);
   const history = usePoll(() => get<VersionHistory>(`/documents/${id}/versions`), null, [id]);
+  const pageId = doc.data?.page_id;
+  // Phase 2: the recipe's node in the knowledge graph, if the page was extracted
+  const recipe = usePoll(
+    () => (pageId ? get<GraphNodeHit[]>(withQuery("/graph/nodes", { page_id: pageId, type: "Recipe" }))
+      : Promise.resolve([])),
+    null, [pageId],
+  );
 
   if (doc.error) return <p className="error">{doc.error}</p>;
   const d = doc.data;
@@ -57,6 +64,14 @@ export default function DocumentPage() {
       </article>
 
       <aside className="stack">
+        {recipe.data && recipe.data.length > 0 && (
+          <section className="card small">
+            In the knowledge graph:{" "}
+            {recipe.data.map((n) => (
+              <Link key={n.id} to={`/graph?node=${n.id}`}>{n.name} ({n.degree} edges)</Link>
+            ))}
+          </section>
+        )}
         <section className="card">
           <h2>Version history</h2>
           {h && (
