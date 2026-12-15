@@ -2,6 +2,8 @@
 
     python -m scraper.evaluation run [--scheme sections] [-k 6]    retrieval for every setting + answers
     python -m scraper.evaluation retrieval                          retrieval only (fast, no LLM)
+    python -m scraper.evaluation compare                            Task 12: RAG vs GraphRAG, each with and
+                                                                    without re-ranking, same questions + judge
 
 Retrieval: Recall@5 for every search mode (keyword, vector, hybrid) and chunking scheme (sections, windows).
 For a question, Recall@5 = the share of its source pages that appear among the 5 best chunks; unanswerable
@@ -63,6 +65,7 @@ class Graded:
     judged_by: str                          # rule | llm
     citations: list[str] = field(default_factory=list)     # cited URLs
     cites_a_source: bool = False            # at least one citation is one of the question's source pages
+    source_recall: float | None = None      # share of the source pages among all sources given to the LLM
     dropped_citations: int = 0
     seconds: float = 0.0
     input_tokens: int = 0
@@ -88,15 +91,21 @@ def recall_at(urls: list[str], sources: list[str], k: int = RECALL_K) -> float:
     return len(found) / len(sources)
 
 
-def evaluate_retrieval(questions: list[Question], search: Callable[..., list]) -> dict:
-    """{"hybrid/sections": {"per_question": {id: recall}, "by_category": {...}, "overall": x}, ...}"""
+def evaluate_retrieval(questions: list[Question], search: Callable[..., list],
+                       rerank: Callable[[str, list], list] | None = None, candidates: int = 30) -> dict:
+    """{"hybrid/sections": {"per_question": {id: recall}, "by_category": {...}, "overall": x}, ...}
+    With `rerank(question, hits)` also "hybrid+rerank/<scheme>": hybrid's best `candidates` chunks
+    re-ordered by the cross-encoder (Task 12)."""
     out = {}
     answerable = [q for q in questions if q.sources]
     for scheme in SCHEMES:
-        for mode in MODES:
+        for mode in (*MODES, "hybrid+rerank") if rerank else MODES:
             per_question = {}
             for q in answerable:
-                hits = search(q.question, mode=mode, scheme=scheme, k=RECALL_K)
+                if mode == "hybrid+rerank":
+                    hits = rerank(q.question, search(q.question, mode="hybrid", scheme=scheme, k=candidates))
+                else:
+                    hits = search(q.question, mode=mode, scheme=scheme, k=RECALL_K)
                 per_question[q.id] = round(recall_at([h.url for h in hits], q.sources), 3)
             out[f"{mode}/{scheme}"] = {"per_question": per_question,
                                        "by_category": _mean_by_category(answerable, per_question),
@@ -127,12 +136,17 @@ def parse_verdict(text: str) -> tuple[str, str]:
     return verdict, str(data.get("reason", ""))
 
 
+def _found_share(urls: list[str], sources: list[str]) -> float | None:
+    return round(len(set(urls) & set(sources)) / len(sources), 3) if sources else None
+
+
 def grade(q: Question, ask: dict, judge: Callable[[str, str, str], tuple[str, str]]) -> Graded:
     """`ask` is a finished ask (the GET /ask/{id} fields); `judge(question, reference, answer)`."""
     cited = [c["url"] for c in ask.get("citations") or []]
     base = dict(id=q.id, category=q.category, question=q.question, reference=q.answer,
                 answer=ask.get("answer"),
                 refused=ask.get("refused"), citations=cited, cites_a_source=bool(set(cited) & set(q.sources)),
+                source_recall=_found_share(ask.get("source_urls") or [], q.sources),
                 dropped_citations=ask.get("dropped_citations") or 0, seconds=ask.get("seconds") or 0.0,
                 input_tokens=ask.get("input_tokens") or 0, output_tokens=ask.get("output_tokens") or 0,
                 ask_id=ask.get("id"))
@@ -174,13 +188,15 @@ def summarize_answers(graded: list[Graded]) -> dict:
 # --------------------------------------------------------------------------- the real system (jobs)
 
 
-def ask_all(questions: list[Question], *, scheme: str, k: int, timeout_s: float = 1800) -> dict[str, dict]:
+def ask_all(questions: list[Question], *, scheme: str, k: int, mode: str = "rag", rerank: bool = False,
+            timeout_s: float = 1800) -> dict[str, dict]:
     """Ask every question through the answer job and wait until all are done (or the timeout)."""
     from .api.routes.ask import publish
     from .rag.asks import AskStore
 
     store = AskStore()
-    ids = {q.id: store.create(q.question, scheme=scheme, k=k, username="eval") for q in questions}
+    ids = {q.id: store.create(q.question, mode=mode, scheme=scheme, k=k, rerank=rerank, username="eval")
+           for q in questions}
     for ask_id in ids.values():
         publish(ask_id)
     deadline = time.monotonic() + timeout_s
@@ -197,7 +213,8 @@ def ask_all(questions: list[Question], *, scheme: str, k: int, timeout_s: float 
 def _ask_dict(r) -> dict:
     return {"id": r.id, "status": r.status, "answer": r.answer, "refused": r.refused,
             "citations": r.citations or [], "dropped_citations": r.dropped_citations, "seconds": r.seconds,
-            "input_tokens": r.input_tokens, "output_tokens": r.output_tokens, "error": r.error}
+            "input_tokens": r.input_tokens, "output_tokens": r.output_tokens, "error": r.error,
+            "source_urls": [s["url"] for s in r.sources or []]}
 
 
 def judge_on_worker(question: str, reference: str, answer: str, timeout_s: float = 300) -> tuple[str, str]:
@@ -321,6 +338,120 @@ def write_reports(result: dict, out_dir: Path | None = None) -> Path:
     return path
 
 
+# --------------------------------------------------------------------------- Task 12: RAG vs GraphRAG
+
+SYSTEMS = (("RAG", "rag", False), ("RAG + rerank", "rag", True),
+           ("GraphRAG", "graph", False), ("GraphRAG + rerank", "graph", True))
+
+
+def _system_summary(graded: list[Graded]) -> dict:
+    answerable = [g for g in graded if g.category != "unanswerable"]
+    return {"by_category": summarize_answers(graded),
+            "source_recall": round(statistics.mean(g.source_recall for g in answerable), 3),
+            "seconds_per_answer": round(statistics.mean(g.seconds for g in graded), 2),
+            "input_tokens_per_answer": round(statistics.mean(g.input_tokens for g in graded)),
+            "output_tokens_per_answer": round(statistics.mean(g.output_tokens for g in graded)),
+            "dropped_citations": sum(g.dropped_citations for g in graded)}
+
+
+def compare(*, scheme: str = "sections", k: int | None = None, systems=SYSTEMS) -> dict:
+    """Every question through each system (the real answer jobs), graded by the same judge."""
+    from .ai import get_reranker
+    from .rag.hybrid import hybrid_search
+    from .rag.rerank import rerank
+    from .settings import get_settings
+
+    s = get_settings()
+    questions, started = load_questions(), datetime.now(UTC)
+    reranker = get_reranker(s)
+    print("retrieval: Recall@5 with and without re-ranking")
+    result = {"started_at": started.isoformat(), "questions": len(questions), "llm_model": s.llm_model,
+              "embed_model": s.embed_model, "rerank_model": s.rerank_model,
+              "rerank_candidates": s.rerank_candidates, "answer_config": f"{scheme}, k={k or s.ask_k}",
+              "retrieval": evaluate_retrieval(
+                  questions, hybrid_search, candidates=s.rerank_candidates,
+                  rerank=(lambda q, hits: rerank(q, hits, reranker, RECALL_K)) if reranker else None),
+              "systems": {}}
+    for name, mode, rerank_on in systems:
+        print(f"{name}: {len(questions)} questions through the answer job")
+        asks = ask_all(questions, scheme=scheme, k=k or s.ask_k, mode=mode, rerank=rerank_on)
+        print("  grading (LLM judge on an ai-worker)")
+        graded = [grade(q, asks[q.id], judge_on_worker) for q in questions]
+        result["systems"][name] = {"mode": mode, "rerank": rerank_on, "graded": [asdict(g) for g in graded],
+                                   **_system_summary(graded)}
+    result["finished_at"] = datetime.now(UTC).isoformat()
+    out = EVAL_DIR / "results"
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = result["started_at"][:16].replace(":", "").replace("-", "")
+    (out / f"compare-{stamp}.json").write_text(json.dumps(result, indent=2, ensure_ascii=False),
+                                               encoding="utf-8")
+    (out / "comparison.md").write_text(comparison_markdown(result), encoding="utf-8")
+    print(f"written: {out / f'compare-{stamp}.json'}, {out / 'comparison.md'}")
+    return result
+
+
+def comparison_markdown(run: dict) -> str:
+    systems = run["systems"]
+    names = list(systems)
+    lines = [f"# RAG vs GraphRAG ({run['started_at'][:16].replace('T', ' ')} UTC)", "",
+             f"{run['questions']} questions (eval/questions.json), each answered by every system through the "
+             f"answer job and graded by the same LLM judge. LLM `{run['llm_model']}`, embeddings "
+             f"`{run['embed_model']}`, re-ranker `{run['rerank_model']}` (best {run['rerank_candidates']} "
+             f"hybrid chunks re-ordered), chunks `{run['answer_config']}`.", "",
+             "## Answers: score per category (correct = 1, partial = 0.5)", "",
+             "| Category | Questions | " + " | ".join(names) + " |", "|---" * (len(names) + 2) + "|"]
+    for cat in (*CATEGORIES, "all"):
+        rows = [systems[n]["by_category"].get(cat) for n in names]
+        if not rows[0]:
+            continue
+        cells = [f"{_pct(r['score'])} ({r['correct']}+{r['partial']}½)" for r in rows]
+        label = "**all**" if cat == "all" else cat
+        lines.append(f"| {label} | {rows[0]['questions']} | " + " | ".join(cells) + " |")
+    lines += ["", "## Behaviour and cost", "",
+              "| | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
+    alls = [systems[n]["by_category"]["all"] for n in names]
+    for label, cells in (
+            ("Source pages given to the LLM (recall)", [_pct(systems[n]["source_recall"]) for n in names]),
+            ("Answers citing a source page", [f"{a['cites_a_source']}/{a['answerable']}" for a in alls]),
+            ("Refused (of 30)", [str(a["refused"]) for a in alls]),
+            ("False refusals (of 26 answerable)", [str(a["false_refusals"]) for a in alls]),
+            ("Unanswerable refused (of 4)", [str(systems[n]["by_category"]["unanswerable"]["correct"])
+                                             for n in names]),
+            ("LLM time per answer", [f"{systems[n]['seconds_per_answer']:.1f} s" for n in names]),
+            ("Tokens in / out per answer", [f"{systems[n]['input_tokens_per_answer']} / "
+                                            f"{systems[n]['output_tokens_per_answer']}" for n in names]),
+            ("Citations removed by the check", [str(systems[n]["dropped_citations"]) for n in names])):
+        lines.append(f"| {label} | " + " | ".join(cells) + " |")
+    answerable_categories = [c for c in CATEGORIES if c != "unanswerable"]
+    lines += ["", f"## Retrieval: Recall@{RECALL_K}", "",
+              "| Search / chunking | " + " | ".join(answerable_categories) + " | all |",
+              "|---" * (len(CATEGORIES) + 1) + "|"]
+    for config, r in run["retrieval"].items():
+        cells = [_pct(r["by_category"][c]) if c in r["by_category"] else "-" for c in CATEGORIES
+                 if c != "unanswerable"]
+        lines.append(f"| {config} | " + " | ".join(cells) + f" | **{_pct(r['overall'])}** |")
+    marks = {"correct": "✓", "partial": "½", "incorrect": "✗"}
+    by_id = {n: {g["id"]: g for g in systems[n]["graded"]} for n in names}
+    lines += ["", "## Every question", "", "✓ correct, ½ partial, ✗ incorrect; R = refused.", "",
+              "| Id | Category | " + " | ".join(names) + " |", "|---" * (len(names) + 2) + "|"]
+    for g in systems[names[0]]["graded"]:
+        cells = [marks[by_id[n][g["id"]]["verdict"]] + (" R" if by_id[n][g["id"]]["refused"] else "")
+                 for n in names]
+        lines.append(f"| {g['id']} | {g['category']} | " + " | ".join(cells) + " |")
+    lines += ["", "## Where the systems disagree", ""]
+    for g in systems[names[0]]["graded"]:
+        verdicts = {by_id[n][g["id"]]["verdict"] for n in names}
+        if len(verdicts) == 1:
+            continue
+        lines += [f"**{g['id']}** {g['question']}  ", f"*Reference:* {g['reference']}", ""]
+        for n in names:
+            a = by_id[n][g["id"]]
+            text = "(refused)" if a["refused"] else (a["answer"] or "").replace("\n", " ")
+            lines.append(f"- {n} — {marks[a['verdict']]} {text}")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scraper.evaluation")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -328,7 +459,14 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--scheme", default="sections", choices=SCHEMES)
     r.add_argument("-k", type=int)
     sub.add_parser("retrieval", help="retrieval only (no LLM)")
+    c = sub.add_parser("compare", help="Task 12: RAG vs GraphRAG, with and without re-ranking")
+    c.add_argument("--scheme", default="sections", choices=SCHEMES)
+    c.add_argument("-k", type=int)
     args = parser.parse_args(argv)
+    if args.cmd == "compare":
+        result = compare(scheme=args.scheme, k=args.k)
+        print(comparison_markdown(result).split("## Every question")[0])
+        return 0
     result = run(answers=args.cmd == "run", scheme=getattr(args, "scheme", "sections"),
                  k=getattr(args, "k", None))
     print(summary_markdown(result).split("## Every answer")[0])

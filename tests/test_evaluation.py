@@ -107,3 +107,52 @@ def test_summary_and_reports(tmp_path):
     assert "| hybrid/sections | 100% | - | - | - | **100%** |" in md and "| **all** | 3 | 2 | 1 | 0 | 83% |" in md
     hand = (tmp_path / "hand_check.md").read_text()
     assert hand.count("| s") == 2 and "| u1 |" not in hand        # only answers the LLM judged
+
+
+# --------------------------------------------------------------------------- Task 12: comparison
+
+
+def test_reranked_retrieval_takes_more_candidates_and_keeps_five():
+    questions = [ev.Question("h1", "multi_hop", "q?", "a", ["u1", "u9"])]
+    asked = []
+
+    def search(q, mode, scheme, k):
+        asked.append((mode, k))
+        return [FakeHit(f"u{n}") for n in range(1, k + 1)]
+
+    def rerank(q, hits):                               # the cross-encoder puts the 9th chunk first
+        return [hits[8], *hits[:4]]
+
+    result = ev.evaluate_retrieval(questions, search, rerank=rerank, candidates=30)
+    assert result["hybrid/sections"]["per_question"] == {"h1": 0.5}
+    assert result["hybrid+rerank/sections"]["per_question"] == {"h1": 1.0}
+    assert ("hybrid", 30) in asked
+
+
+def test_source_recall_counts_every_source_given_to_the_model():
+    q = ev.Question("h1", "multi_hop", "q?", "ref", ["u1", "u2"])
+    graded = ev.grade(q, {**ask(), "source_urls": ["u1", "u7", "u1"]}, lambda *a: ("correct", "ok"))
+    assert graded.source_recall == 0.5
+
+
+def test_the_comparison_report_shows_every_system_and_the_disagreements():
+    questions = [ev.Question("s1", "single_fact", "How much?", "175 g", ["u1"]),
+                 ev.Question("u1", "unanswerable", "Wine?", "-", [])]
+
+    def graded(verdict_s1, refused_u1):
+        return [ev.Graded("s1", "single_fact", "How much?", "175 g", "175 g [1]", False, verdict_s1, "", "llm",
+                          source_recall=1.0, seconds=2.0),
+                ev.Graded("u1", "unanswerable", "Wine?", "-", None, refused_u1,
+                          "correct" if refused_u1 else "incorrect", "", "rule")]
+    systems = {}
+    for name, (v, r) in {"RAG": ("incorrect", True), "GraphRAG": ("correct", True)}.items():
+        g = graded(v, r)
+        systems[name] = {"graded": [ev.asdict(x) for x in g], **ev._system_summary(g)}
+    run = {"started_at": "2026-12-16T10:00:00", "questions": len(questions), "llm_model": "qwen",
+           "embed_model": "bge-m3", "rerank_model": "bge-reranker", "rerank_candidates": 30,
+           "answer_config": "sections, k=6", "retrieval": {}, "systems": systems}
+    md = ev.comparison_markdown(run)
+    assert "| single_fact | 1 | 0% (0+0½) | 100% (1+0½) |" in md
+    assert "| **all** | 2 | 50% (1+0½) | 100% (2+0½) |" in md
+    assert "| s1 | single_fact | ✗ | ✓ |" in md and "| u1 | unanswerable | ✓ R | ✓ R |" in md
+    assert "**s1** How much?" in md and "**u1**" not in md.split("## Where the systems disagree")[1]
