@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from collections.abc import Callable
 
 from .base import Completion, Embeddings, EmbedKind
@@ -39,3 +40,16 @@ class FakeEmbeddings:
         self.calls.append(list(texts))
         return Embeddings(vectors=[self.vector(t) for t in texts], model=self.name,
                           tokens=sum(len(t.split()) for t in texts))
+
+
+class FakeReranker:
+    """Scores a passage by the question words it contains (lower-cased words of 3+ letters)."""
+
+    def __init__(self, name: str = "fake-rerank"):
+        self.name = name
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def scores(self, query: str, passages: list[str]) -> list[float]:
+        self.calls.append((query, list(passages)))
+        words = {w for w in re.findall(r"[a-z]+", query.lower()) if len(w) >= 3}
+        return [float(sum(w in p.lower() for w in words)) for p in passages]
