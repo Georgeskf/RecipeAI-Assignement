@@ -227,3 +227,116 @@ export interface SearchResults {
   page_size: number;
   items: SearchHit[];
 }
+
+// ------------------------------------------------------------------ Phase 2: questions and the graph
+
+export type AskMode = "rag" | "graph";
+
+export interface Citation {
+  n: number;
+  chunk_id: number;
+  document_id: number;
+  url: string;
+  version: number;
+  heading_path: string[];
+  source_url: string | null;
+  excerpt: string;
+}
+
+/** A source given to the LLM: a chunk of hybrid search, or (mode=graph) a fact of the knowledge graph. */
+export interface AskSource {
+  n: number;
+  kind: "passage" | "fact";
+  chunk_id: number;
+  document_id: number;
+  url: string;
+  version: number;
+  heading_path: string[];
+  score: number;
+  keyword_rank: number | null;
+  vector_rank: number | null;
+  text: string | null;
+  quote: string | null;
+  hops: number | null;
+  edge_id: number | null;
+  node_id: number | null;
+}
+
+export interface Ask {
+  id: string;
+  status: "queued" | "running" | "done" | "failed";
+  question: string;
+  mode: AskMode;
+  site: string | null;
+  answer: string | null;
+  refused: boolean | null;
+  citations: Citation[];
+  sources: AskSource[];
+  dropped_citations: number;
+  model: string | null;
+  prompt_version: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  seconds: number;
+  cached: boolean;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface GraphNode {
+  id: number;
+  type: string;
+  name: string;
+  page_id: number | null;
+  site: string | null;
+}
+
+export interface GraphNodeHit extends GraphNode {
+  degree: number;
+}
+
+export interface GraphEvidence {
+  quote: string;
+  url: string;
+  version: number;
+  document_id: number;
+  chunk_id: number;
+}
+
+export interface GraphNodeDetail extends GraphNode {
+  key: string;
+  properties: Record<string, string>;
+  aliases: string[];
+  edges_out: number;
+  edges_in: number;
+  document_id: number | null;
+  evidence: GraphEvidence[];
+}
+
+export interface GraphEdge {
+  id: number;
+  source: number;
+  target: number;
+  type: string;
+  properties: Record<string, string>;
+  n_evidence: number;
+  evidence: GraphEvidence | null;
+}
+
+export interface GraphNeighbors {
+  center: number;
+  depth: number;
+  reached: number;
+  truncated: boolean;
+  nodes: (GraphNode & { depth: number })[];
+  edges: GraphEdge[];
+}
+
+export interface GraphStats {
+  nodes: Record<string, number>;
+  edges: Record<string, number>;
+  aliases: number;
+  evidence: number;
+  merges: number;
+}
