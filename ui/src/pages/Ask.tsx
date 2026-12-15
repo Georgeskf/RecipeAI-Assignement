@@ -28,6 +28,7 @@ export default function Ask() {
   const [question, setQuestion] = useState("");
   const [choice, setChoice] = useState<Choice>("both");
   const [site, setSite] = useState("");
+  const [rerank, setRerank] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const [finished, setFinished] = useState(false);
@@ -49,6 +50,7 @@ export default function Ask() {
       setQuestion(rows[0].question);
       setChoice(rows.length > 1 ? "both" : rows[0].mode);
       setSite(rows[0].site ?? "");
+      setRerank(rows[0].rerank);
     }
   }, [rows]);
 
@@ -61,7 +63,7 @@ export default function Ask() {
     try {
       const modes: AskMode[] = choice === "both" ? ["rag", "graph"] : [choice];
       const made = await Promise.all(
-        modes.map((mode) => post<AskRow>("/ask?wait=0", { question: q, mode, site: site || null })),
+        modes.map((mode) => post<AskRow>("/ask?wait=0", { question: q, mode, site: site || null, rerank })),
       );
       setParams({ ask: made.map((a) => a.id).join(",") });
     } catch (err) {
@@ -93,6 +95,10 @@ export default function Ask() {
             ))}
           </div>
           <SiteSelect value={site} onChange={setSite} />
+          <label className="inline" title="hybrid search's best 30 chunks re-ordered by a cross-encoder">
+            <input type="checkbox" checked={rerank} onChange={(e) => setRerank(e.target.checked)} />
+            re-rank
+          </label>
           <button type="submit" disabled={sending || question.trim().length < 3}>
             {sending ? "Sending..." : "Ask"}
           </button>
@@ -100,7 +106,8 @@ export default function Ask() {
         <p className="small muted">
           RAG answers from the passages hybrid search finds. GraphRAG starts from the recipes the question
           names and follows the knowledge graph up to two edges (recipe → ingredient → its page), then answers
-          from those facts and the three best passages. Every fact is cited with its page.
+          from those facts and the three best passages. Every fact is cited with its page. Re-rank: a
+          cross-encoder re-orders hybrid search's best 30 chunks before the best go to the model.
         </p>
         <div className="small">
           Try:{" "}

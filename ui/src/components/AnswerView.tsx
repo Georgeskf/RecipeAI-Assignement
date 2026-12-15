@@ -48,7 +48,7 @@ function Passages({ passages, cited }: { passages: AskSource[]; cited: Set<numbe
     <div className="scroll">
       <table className="small">
         <thead>
-          <tr><th>#</th><th>Section</th><th>Keyword rank</th><th>Vector rank</th><th>Page</th></tr>
+          <tr><th>#</th><th>Section</th><th>Keyword rank</th><th>Vector rank</th><th>Re-rank score</th><th>Page</th></tr>
         </thead>
         <tbody>
           {passages.map((p) => (
@@ -57,6 +57,7 @@ function Passages({ passages, cited }: { passages: AskSource[]; cited: Set<numbe
               <td>{p.heading_path.join(" › ")}</td>
               <td>{p.keyword_rank ?? "-"}</td>
               <td>{p.vector_rank ?? "-"}</td>
+              <td>{p.rerank_score?.toFixed(2) ?? "-"}</td>
               <td><PageLink s={p} /></td>
             </tr>
           ))}
@@ -76,7 +77,7 @@ export default function AnswerView({ ask }: { ask: Ask }) {
   return (
     <section className="card stack answer">
       <div className="row between">
-        <h2>{MODE_NAMES[ask.mode]}</h2>
+        <h2>{MODE_NAMES[ask.mode]}{ask.rerank && <span className="muted small"> + re-ranking</span>}</h2>
         <span className="small">
           <span className={`badge status-${ask.status}`}>{ask.status}</span>{" "}
           {ask.refused && <span className="badge status-failed">refused</span>}
