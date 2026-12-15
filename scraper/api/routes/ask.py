@@ -44,8 +44,7 @@ def _out(row) -> schemas.AskOut:
 
 
 @router.post("/ask", response_model=schemas.AskOut,
-             responses={202: {"description": "still being answered: poll GET /ask/{id}"},
-                        501: {"description": "mode=graph is not available yet (Task 10)"}})
+             responses={202: {"description": "still being answered: poll GET /ask/{id}"}})
 def ask(body: schemas.AskIn, engine: DB, response: Response, user: Annotated[CurrentUser, Depends(viewer)],
         wait: float | None = Query(None, ge=0, le=300,
                                    description="seconds to wait for the answer (default ASK_WAIT_S; 0: reply "
@@ -54,9 +53,11 @@ def ask(body: schemas.AskIn, engine: DB, response: Response, user: Annotated[Cur
     fact pointing to the page it comes from. Citations to chunks that were not retrieved are removed; when
     the sources do not contain the answer, the reply is a refusal (`refused: true`) instead of a guess.
 
+    `mode`: `rag` answers from the chunks of hybrid search; `graph` (GraphRAG) from the facts of the
+    knowledge graph around the recipes the question names (up to two edges away) plus the best three
+    passages. A graph fact is cited with the page it was extracted from.
+
     200 with the answer if it is ready within `wait` seconds, otherwise 202 with the id."""
-    if body.mode == "graph":
-        raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, "mode=graph arrives with the knowledge graph")
     s, store = get_settings(), AskStore(engine)
     ask_id = store.create(body.question, mode=body.mode, site=body.site, scheme=body.scheme,
                           k=body.k or s.ask_k, username=user.username)

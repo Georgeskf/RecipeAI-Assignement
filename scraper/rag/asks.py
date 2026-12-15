@@ -2,6 +2,7 @@
 
     API     AskStore.create()  -> row "queued", then the job recipeai.ai.answer(id) is queued
     worker  run_ask()          -> "running": hybrid search, LLM answer with checked citations -> "done"
+                                  (mode "graph", Task 10: facts of the knowledge graph + the best passages)
             on a model error   -> retried with backoff; after the last retry "failed" + dead-letter queue
 
 A job that arrives twice for a question already answered does nothing, so redelivery is safe.
@@ -75,6 +76,12 @@ def run_ask(ask_id: str, *, store: AskStore, cache: ModelCache, chat: ChatModel,
     ask = store.start(ask_id)
     if ask is None:
         return None
+    if ask.mode == "graph":                       # GraphRAG (Task 10): graph facts + the best passages
+        from ..graph.answer import ask_graph
+        answer, _ = ask_graph(ask.question, engine=store.engine, cache=cache, chat=chat, embedder=embedder,
+                              site=ask.site_id, scheme=ask.scheme, k=ask.k)
+        store.finish(ask_id, answer)
+        return answer
     hits = hybrid_search(ask.question, scheme=ask.scheme, sites=[ask.site_id] if ask.site_id else None,
                          k=ask.k, engine=store.engine, model=embedder.name,
                          vector_of=lambda q: cache.embed(embedder, [normalize(q)], kind="query")[0])

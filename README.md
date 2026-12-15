@@ -36,7 +36,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 7. Ontology: node / edge types, identity rules, graph tables, extraction check | ✅ done |
 | 8. Graph extraction: queued per page, validated, saved with evidence, resumable | ✅ done |
 | 9. Entity resolution, LINKS_TO edges, graph updates on new versions | ✅ done |
-| 10. Graph retrieval | planned |
+| 10. Graph retrieval and GraphRAG answers (`POST /ask` with `mode: graph`) | ✅ done |
 | 11. UI: Ask page and graph view | planned |
 | 12. RAG vs GraphRAG comparison, bonuses | planned |
 | 13. Report and deliverables | planned |
@@ -883,6 +883,64 @@ docker compose exec api python -m scraper.admin graph links               # LINK
 New entities from later crawls are merged by running `graph resolve` again: it looks at every pair
 again, but the pairs already decided come from the cache, so only new names are sent to the model.
 
+## Phase 2: graph answers (Task 10)
+
+A GraphRAG answer ([`scraper/graph/retrieve.py`](scraper/graph/retrieve.py),
+[`scraper/graph/answer.py`](scraper/graph/answer.py)) is built from the facts of the graph around what the
+question names, plus the three best passages of hybrid search:
+
+1. **Seeds.** The recipes the question names, matched word for word, also without the part in brackets
+   ("Canjeero" finds "Canjeero (Somali Pancake)"). When several recipes have the name (ten "Hummus"), a site
+   the question names (Wikibooks, EatFresh, RecipeRadar) and then the pages hybrid search ranks first
+   choose two. Other names in the question that are ingredients, regions or diets (tahini, Nigeria,
+   vegan) are "mentioned"; they are the seeds when no recipe is named.
+2. **Walk.** One SQL `WITH RECURSIVE` query goes up to 2 edges from the seeds, both ways. Edges that many
+   recipes share (`USES`, `NEEDS_EQUIPMENT`, `LINKS_TO`, ...) are only followed backwards on the first
+   step: from cinnamon to its varieties, not to the 300 other recipes that use cinnamon.
+3. **Facts.** Every edge reached becomes a sentence with its evidence: "Apple Pie II uses 4 McIntosh
+   apples", page, version and quote. Node properties too ("utazi: scientific name Gongronema
+   latifolium"), cited from a chunk of the node that holds the value (the Utazi page, not a recipe that
+   mentions utazi).
+4. **Ranking.** Distance, the names and words of the question, and the cosine between the fact and the
+   question (bge-m3) score each fact; the best 40 are kept, and up to a third of the places are kept for
+   facts two edges away. Without that reserve, "8 Desserts in 1 Pan" and its 40 ingredients filled every
+   place and the blend's own spices (two edges away) ranked 81st.
+5. **Answer.** Facts and passages are numbered sources in one prompt
+   ([`graph_answer.txt`](scraper/ai/prompts/graph_answer.txt)), with the same rules and the same
+   citation check as the RAG answers (Task 5). A cited fact points to the chunk it was extracted from.
+   Nothing found means a refusal without a model call.
+
+Retrieval takes 0.3–3 s (embedding the fact sentences, cached), the answer 4–9 s of LLM time, about
+3,300 tokens in.
+
+**First results** (an informal check; the measured comparison with RAG is Task 12). The 8 multi-hop
+questions of the evaluation, where RAG answered 3 correctly:
+
+| | Graph answer | |
+|---|---|---|
+| h01 | refused | ✗ the self-rising flour recipe's ingredients were extracted as `MADE_FROM` and rejected (14 such edges in 6 chunks) |
+| h02 | utazi, *Gongronema latifolium* | ✓ |
+| h03 | Ceylon and cassia | ✓ |
+| h04 | paprika, Hungary | ✓ |
+| h05 | allspice, cinnamon, nutmeg | ✓ (8 Desserts in 1 Pan -LINKS_TO-> Homemade Mixed Spice -USES-> ...) |
+| h06 | *Elaeis guineensis* | ✓ |
+| h07 | 4 McIntosh apples | ✓ (Apple Pie I -LINKS_TO-> Apple Pie II -USES-> McIntosh apples) |
+| h08 | lactic-acid bacteria | ✓ |
+
+On other kinds of question: s01 (175 g tahini), l01 (the gyoza dipping sauces, from a passage) and u01
+(wine with hummus: refused) are right. m01 is wrong: the extraction missed the tahini line of the Greek
+hummus recipe, the passages did not hold it either, and the model wrote "3 tablespoons" with citations to
+other facts. The citation check only checks that a cited source exists, not that it says the number.
+
+```bash
+docker compose exec api python -m scraper.admin graph ask "Where does the grain in Canjeero come from?"
+curl -X POST localhost:8000/ask -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"question": "Which bacteria ferment the dairy product in Artichoke Dip with Parmesan?", "mode": "graph"}'
+```
+
+`graph ask` prints the recipes and names found, the facts with their distance and score, the answer and
+its citations. Through the API the question is answered by an ai-worker job, like a RAG question.
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -979,7 +1037,8 @@ scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes),
 scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules + LLM judge, reports
 scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check),
                           extract.py (which chunks, extraction job), store.py (saving, merging, stats,
-                          lookup), resolve.py (entity resolution), links.py (LINKS_TO, new versions)
+                          lookup), resolve.py (entity resolution), links.py (LINKS_TO, new versions),
+                          retrieve.py (seeds, 2-hop walk, ranked facts), answer.py (GraphRAG answers)
 graph/ontology.md         the ontology: node and edge types, identity rules, provenance, trial on real chunks
 graph/merges.md           entity resolution: 20 merges checked by hand
 eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)

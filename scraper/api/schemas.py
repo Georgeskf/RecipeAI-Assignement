@@ -269,7 +269,8 @@ class HybridResults(BaseModel):
 
 class AskIn(BaseModel):
     question: str = Field(min_length=3, max_length=500, examples=["How much tahini goes in hummus?"])
-    mode: Literal["rag", "graph"] = Field("rag", description="rag: chunks from hybrid search; graph: Task 10")
+    mode: Literal["rag", "graph"] = Field(
+        "rag", description="rag: chunks from hybrid search; graph: knowledge graph facts + the best passages")
     site: str | None = Field(None, description="only sources from this site")
     scheme: Literal["sections", "windows"] = "sections"
     k: int | None = Field(None, ge=1, le=20, description="chunks given to the LLM (default ASK_K)")
@@ -288,14 +289,21 @@ class Citation(BaseModel):
 
 class Source(BaseModel):
     n: int
-    chunk_id: int
+    kind: Literal["passage", "fact"] = Field("passage", description="a chunk of hybrid search, or a graph "
+                                                                  "fact (mode=graph)")
+    chunk_id: int = Field(description="the chunk the passage is, or the fact was extracted from")
     document_id: int
     url: str
     version: int
-    heading_path: list[str]
+    heading_path: list[str] = []
     score: float
-    keyword_rank: int | None
-    vector_rank: int | None
+    keyword_rank: int | None = None
+    vector_rank: int | None = None
+    text: str | None = Field(None, description="fact: the sentence ('Apple Pie II uses 4 McIntosh apples')")
+    quote: str | None = Field(None, description="fact: what the page says")
+    hops: int | None = Field(None, description="fact: edges from the recipe the question names")
+    edge_id: int | None = None
+    node_id: int | None = None
 
 
 class AskOut(BaseModel):
@@ -309,7 +317,8 @@ class AskOut(BaseModel):
     answer: str | None = Field(None, description="with [n] markers pointing to the citations")
     refused: bool | None = Field(None, description="true when the sources do not contain the answer")
     citations: list[Citation] = []
-    sources: list[Source] = Field([], description="every chunk given to the LLM, with its search ranks")
+    sources: list[Source] = Field([], description="every source given to the LLM: chunks with their search "
+                                                  "ranks, and in mode=graph the graph facts first")
     dropped_citations: int = Field(0, description="[n] markers removed: they pointed to no retrieved source")
     model: str | None = None
     prompt_version: str | None = None

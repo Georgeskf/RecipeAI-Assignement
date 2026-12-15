@@ -369,12 +369,36 @@ def test_ask_without_a_worker_replies_202_and_can_be_polled(api, monkeypatch):
     assert api.get("/ask/nope", headers=api.viewer).status_code == 404
 
 
-def test_ask_rejects_graph_mode_for_now_and_bad_input(api):
-    assert api.post("/ask", json={"question": "What is hummus?", "mode": "graph"},
-                    headers=api.viewer).status_code == 501
+def test_ask_takes_graph_mode_and_rejects_bad_input(api, monkeypatch):
+    monkeypatch.setattr("scraper.api.routes.ask.publish", lambda ask_id: None)   # nobody answers
+    r = api.post("/ask?wait=0", json={"question": "What is hummus?", "mode": "graph"}, headers=api.viewer)
+    assert r.status_code == 202 and api.get(f"/ask/{r.json()['id']}", headers=api.viewer).json()["mode"] == "graph"
+    assert api.post("/ask", json={"question": "What is hummus?", "mode": "maps"},
+                    headers=api.viewer).status_code == 422
     assert api.post("/ask", json={"question": ""}, headers=api.viewer).status_code == 422
     assert api.post("/ask", json={"question": "What is hummus?", "k": 99}, headers=api.viewer).status_code == 422
     assert api.post("/ask", json={"question": "What is hummus?"}).status_code == 401
+
+
+def test_a_graph_answer_lists_its_facts_and_passages(api, db_engine):
+    from scraper.rag.answer import Answer, Citation
+    from scraper.rag.asks import AskStore
+    store = AskStore(db_engine)
+    ask_id = store.create("What is utazi?", mode="graph")
+    store.start(ask_id)
+    url = "https://en.wikibooks.org/wiki/Cookbook:Utazi"
+    fact = {"n": 1, "kind": "fact", "text": "utazi: scientific name Gongronema latifolium",
+            "quote": "Its scientific name is Gongronema latifolium.", "chunk_id": 5, "document_id": 2, "url": url,
+            "version": 1, "heading_path": ["Utazi"], "hops": 1, "score": 9.5, "edge_id": None, "node_id": 7}
+    passage = {"n": 2, "kind": "passage", "chunk_id": 6, "document_id": 2, "url": url, "version": 1,
+               "heading_path": ["Utazi"], "score": 0.03, "keyword_rank": 1, "vector_rank": 2}
+    store.finish(ask_id, Answer("Gongronema latifolium [1].", refused=False, sources=[fact, passage],
+                                citations=[Citation(1, 5, 2, url, 1, ["Utazi"], None, "utazi: ...")]))
+    r = api.get(f"/ask/{ask_id}", headers=api.viewer)
+    assert r.status_code == 200
+    first, second = r.json()["sources"]
+    assert (first["kind"], first["hops"], first["quote"]) == ("fact", 1, fact["quote"])
+    assert (second["kind"], second["keyword_rank"]) == ("passage", 1)
 
 
 def test_search_title_matches_rank_first(api):

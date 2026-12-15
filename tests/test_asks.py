@@ -135,3 +135,13 @@ def test_model_errors_are_retried_then_dead_lettered_and_can_be_sent_back(db_eng
     monkeypatch.setattr(ai_tasks, "publish_answer_jobs", queued.extend)
     assert control.retry_dead_letter(letter.id, CrawlStore(db_engine))
     assert queued == [ask_id] and store.get(ask_id).status == "queued"
+
+
+def test_a_graph_question_is_answered_from_the_passages_when_the_graph_is_empty(db_engine, models):
+    store = AskStore(db_engine)
+    ask_id = store.create("How much tahini goes in hummus?", mode="graph", k=3)
+    run(db_engine, ask_id, models)
+    ask = store.get(ask_id)
+    assert ask.status == "done" and not ask.refused and ask.citations[0]["url"] == URL
+    assert ask.prompt_version.startswith("graph_answer@")
+    assert {s["kind"] for s in ask.sources} == {"passage"}
