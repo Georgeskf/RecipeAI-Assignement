@@ -37,7 +37,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 8. Graph extraction: queued per page, validated, saved with evidence, resumable | ✅ done |
 | 9. Entity resolution, LINKS_TO edges, graph updates on new versions | ✅ done |
 | 10. Graph retrieval and GraphRAG answers (`POST /ask` with `mode: graph`) | ✅ done |
-| 11. UI: Ask page and graph view | planned |
+| 11. UI: Ask page (RAG / GraphRAG / both), graph view (Cytoscape.js), `GET /graph/nodes/{id}/neighbors` | ✅ done |
 | 12. RAG vs GraphRAG comparison, bonuses | planned |
 | 13. Report and deliverables | planned |
 
@@ -228,6 +228,9 @@ both. The docs only describe the API; every request still needs a token and the 
 | `GET /search?q=` | viewer | Full-text search with highlighted snippets; `site`, `page`, `page_size`, `include_removed` |
 | `GET /search/hybrid?q=` | viewer | Phase 2: chunks for a question, keyword + vector fused with RRF; `site`, `scheme`, `mode`, `k` |
 | `POST /ask`, `GET /ask/{id}` | viewer | Phase 2: an answer with cited sources, made by an ai-worker; 200 when ready within `wait` s, else 202 then GET |
+| `GET /graph/nodes?q=`, `GET /graph/nodes/{id}` | viewer | Phase 2: find nodes by name, alias or `page_id`; one node with properties, aliases and the pages it was found on |
+| `GET /graph/nodes/{id}/neighbors?depth=` | viewer | Phase 2: nodes up to 3 edges away (`WITH RECURSIVE`) and the edges between them, each with its quote and page; `limit`, `all_edges` |
+| `GET /graph/stats` | viewer | Phase 2: nodes and edges per type, aliases, evidence rows, merges |
 | `GET /dlq`, `POST /dlq/{id}/retry` | admin | Failed jobs (URL, last error, attempts); send one back to the queue |
 | `GET /sites`, `GET /stats` | viewer | Sites with page counts; queue length, workers, running crawls, failed jobs (for the dashboard) |
 | `GET /health` | public | Database, Redis and queue reachable; queue length; active workers |
@@ -941,6 +944,43 @@ curl -X POST localhost:8000/ask -H "Authorization: Bearer $TOKEN" -H "Content-Ty
 `graph ask` prints the recipes and names found, the facts with their distance and score, the answer and
 its citations. Through the API the question is answered by an ai-worker job, like a RAG question.
 
+## Phase 2: Ask page and graph view (Task 11)
+
+**Ask** (`/ask`): a question is answered by **RAG**, **GraphRAG**, or **both side by side** (two questions
+queued at once, one per mode). The page posts with `wait=0`, puts the question ids in the URL
+(`/ask?ask=id1,id2`, so an answer can be reloaded or shared) and polls `GET /ask/{id}` every 1.5 s until both
+are done; the answers are made by the ai-workers, never in the request.
+
+- the answer, with every `[n]` a link to its citation (section, excerpt, link to the stored page version
+  and to the source URL);
+- model, LLM time, tokens, cache hit, citations removed by the check;
+- every source the model was given: for GraphRAG the **graph facts** (sentence, edges away from the
+  recipe, what the page says, a "graph" link to the fact's node) and the passages with their keyword and
+  vector ranks; the cited ones are highlighted.
+
+![Ask page: RAG and GraphRAG side by side](docs/images/p2-ask.png)
+
+**Graph** (`/graph`): find a node (name, alias), then see its neighbours drawn with
+[Cytoscape.js](https://js.cytoscape.org/): rings by distance, colours by node type, edge labels with the
+amounts ("USES 1 kg") when there are few enough edges to read. 1–3 edges away; by default shared edges
+(`USES`, ...) are followed backwards only on the first step, as in graph answers, so a recipe shows its
+ingredients and their pages, not every other recipe with salt (a checkbox walks them all). At most 150
+nodes, closest first; the page says how many were reached. Click a node: its properties, aliases, the
+pages it was found on, a link to its recipe page; click an edge: the sentence of the page it was extracted
+from, with a link to that page version; double-click a node to center on it. A recipe's document page links
+to its node.
+
+![Graph view: Atama Soup, one edge away](docs/images/p2-graph.png)
+
+`GET /graph/nodes/{id}/neighbors` is one `WITH RECURSIVE` query (`UNION` keeps one row per node and
+distance, so a hub reached by many paths stays one row); on the full graph it takes under 0.03 s even from
+salt (about 3,000 nodes reached at 2 edges). Cytoscape.js is loaded only by the graph page (code splitting:
+the rest of the UI stays at 200 kB).
+
+Checked in a real browser (headless Chromium from the worker image): a question in both modes, a fact's
+"graph" link, a node search, depth 2 around Apple Pie I (70 nodes, 103 edges), a recipe page's graph link;
+no console errors.
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -1028,7 +1068,8 @@ scraper/auth.py           API accounts: scrypt password hashes, JWT tokens, role
 scraper/search.py         full-text search (PostgreSQL tsvector + GIN index), safe snippets
 scraper/api/              FastAPI app: main.py, deps.py (login + roles), schemas.py, routes/ (one file per area)
 ui/                       web UI (React + TypeScript + Vite): src/pages (Login, Dashboard, Search, Documents,
-                          DocumentPage), src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
+                          DocumentPage, Ask, Graph), src/components/GraphView.tsx (Cytoscape.js), src/graph.ts,
+                          src/api.ts (API client), nginx.conf (serves the UI, forwards /api)
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
 scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks and vectors in
                           PostgreSQL), indexing.py (chunk + embed one version), vector.py, keyword.py,
@@ -1038,7 +1079,8 @@ scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules 
 scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check),
                           extract.py (which chunks, extraction job), store.py (saving, merging, stats,
                           lookup), resolve.py (entity resolution), links.py (LINKS_TO, new versions),
-                          retrieve.py (seeds, 2-hop walk, ranked facts), answer.py (GraphRAG answers)
+                          retrieve.py (seeds, 2-hop walk, ranked facts), answer.py (GraphRAG answers),
+                          view.py (node search, neighbors for the API and the graph view)
 graph/ontology.md         the ontology: node and edge types, identity rules, provenance, trial on real chunks
 graph/merges.md           entity resolution: 20 merges checked by hand
 eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)
