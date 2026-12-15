@@ -38,7 +38,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 9. Entity resolution, LINKS_TO edges, graph updates on new versions | ✅ done |
 | 10. Graph retrieval and GraphRAG answers (`POST /ask` with `mode: graph`) | ✅ done |
 | 11. UI: Ask page (RAG / GraphRAG / both), graph view (Cytoscape.js), `GET /graph/nodes/{id}/neighbors` | ✅ done |
-| 12. RAG vs GraphRAG comparison, bonuses | planned |
+| 12. RAG vs GraphRAG comparison, bonuses: re-ranking (cross-encoder), link-table edges | ✅ done |
 | 13. Report and deliverables | planned |
 
 ## The three sites
@@ -981,6 +981,104 @@ Checked in a real browser (headless Chromium from the worker image): a question 
 "graph" link, a node search, depth 2 around Apple Pie I (70 nodes, 103 edges), a recipe page's graph link;
 no console errors.
 
+## Phase 2: RAG vs GraphRAG, and the bonuses (Task 12)
+
+`python -m scraper.evaluation compare` asks the 30 evaluation questions (Task 6) to four systems through
+the real answer jobs, and grades every answer with the same LLM judge. Full report:
+[`eval/results/comparison.md`](eval/results/comparison.md) (every question, every answer where the systems
+disagree); the run as JSON next to it.
+
+| System | How the sources are chosen |
+|---|---|
+| RAG | hybrid search (keyword + vector, RRF), best 6 chunks |
+| RAG + rerank | hybrid search's best 30 chunks, re-ordered by a cross-encoder, best 6 |
+| GraphRAG | graph facts up to 2 edges from the recipes the question names (Task 10) + hybrid's best 3 passages |
+| GraphRAG + rerank | the same, the passages (and the pages that pick between recipes of one name) re-ranked |
+
+**Answers** (score: correct = 1, partial = 0.5; the judge's grades corrected by hand where they were wrong,
+[`comparison_hand_check.md`](eval/results/comparison_hand_check.md)):
+
+| Category | Questions | RAG | RAG + rerank | GraphRAG | GraphRAG + rerank |
+|---|---|---|---|---|---|
+| single fact | 10 | 90% | 100% | 100% | 90% |
+| multi-source | 6 | 42% | 92% | 50% | 92% |
+| multi-hop | 8 | 31% | 50% | **88%** | **88%** |
+| listing | 2 | 100% | 100% | 100% | 100% |
+| unanswerable (refused) | 4 | 50% | 50% | 50% | 50% |
+| **all** | 30 | **60%** | **78%** | **80%** | **85%** |
+
+| | RAG | RAG + rerank | GraphRAG | GraphRAG + rerank |
+|---|---|---|---|---|
+| Source pages given to the LLM | 88% | 96% | 98% | 100% |
+| False refusals (of 26 answerable) | 5 | 2 | 2 | 1 |
+| LLM time per answer | 7.7 s | 6.5 s | 10.2 s | 8.5 s |
+| Tokens in / out per answer | 1,574 / 46 | 1,238 / 48 | 3,244 / 53 | 2,993 / 49 |
+
+The judge was too lenient on 4 of the 44 answers read again by hand (it never was too strict); with its
+own grades the totals are 63%, 80%, 80% and 87%: the same order. RAG scores 63% by the judge, as in Task 6.
+
+**What the comparison shows:**
+
+- **GraphRAG answers the multi-hop questions** (31% → 88%). The second page (the utazi page for African
+  Salad II, the Mixed spice recipe for 8 Desserts in 1 Pan, Apple Pie II for Apple Pie I) shares no words
+  with the question, so search rarely finds it; the graph reaches it in two edges. Re-ranking helps RAG
+  here only a little (50%): the right chunk must first be among search's 30 candidates.
+- **Re-ranking fixes the multi-source questions** (42–50% → 92%) and most false refusals: with two recipes
+  named, the right chunk of one of them is often below hybrid's 6th place (m01: RAG refused); the
+  cross-encoder, reading the question with each chunk, brings it up.
+- **GraphRAG costs about twice the input tokens** (40 facts + 3 passages) and 1–3 s more per answer, on
+  top of building the graph once (Task 8).
+- **Where GraphRAG loses:** a fact the extraction missed is a fact it does not have. m01 without
+  re-ranking: the tahini line of the Greek hummus was not extracted and the passages did not hold it, so
+  the model wrote "3 tablespoons". h01 is refused by all four: the self-rising flour recipe's ingredients
+  were rejected by the validator (labelled `MADE_FROM`), and search does not find that page either.
+- **Mixed sources stay a weak point:** s03 (Wikibooks risotto) is answered with RecipeRadar's "355 ml
+  Arborio rice" by RAG and by GraphRAG + rerank: both pages are cited, so the citation check cannot catch it.
+- **Unanswerable questions:** all systems refuse the same 2 of 4 (u01, u02) and answer the other two
+  with something off-topic but cited: the refusal depends on the model, not on retrieval.
+
+**Recommended setting:** GraphRAG + rerank (85%); re-ranking is now on by default for both modes. RAG +
+rerank is the cheaper choice (78% with 1,238 tokens instead of 2,993).
+
+### Bonus: re-ranking
+
+A cross-encoder ([`scraper/ai/rerank.py`](scraper/ai/rerank.py), [`scraper/rag/rerank.py`](scraper/rag/rerank.py))
+reads the question and a chunk together and scores how well the chunk answers it, which neither keyword
+search (shared words) nor vector search (two separate vectors) does. It is too slow to read every chunk,
+so it re-orders hybrid search's best 30 (`RERANK_CANDIDATES`). It sits behind the same model interface
+(`Reranker` next to `ChatModel` and `EmbeddingModel`, with a fake for the tests) and runs on the ai-worker
+inside the answer job. Ollama has no re-ranking API, so it runs on the CPU with ONNX
+([fastembed](https://github.com/qdrant/fastembed)); the model files are downloaded once into the
+`model-cache` volume. A question is re-ranked unless it says `"rerank": false` (`ASK_RERANK`); the Ask page
+has a checkbox, and each source shows its re-rank score.
+
+Three cross-encoders were measured on the 26 answerable questions (Recall@5 = share of the source pages in
+the 5 best chunks):
+
+| Re-ranker | sections | windows | multi-hop (sections) | time for 26 × 30 chunks |
+|---|---|---|---|---|
+| none (hybrid) | 86% | 88% | 62% | - |
+| **ms-marco-MiniLM-L-6-v2** (90 MB, chosen) | **94%** | **96%** | 81% | 60 s |
+| bge-reranker-base | 90% | 90% | 75% | 178 s |
+| bge-reranker-v2-m3 (int8) | 92% | 92% | 88% | 276 s |
+
+The smallest model is the best here and the fastest (about 0.1 s per question on the CPU); the
+differences are one or two questions, so on another question set the order could change. Scores are not
+cached: computing 30 of them is faster than looking 30 pairs up.
+
+### Bonus: edges from the links table
+
+`LINKS_TO` edges (Task 9, [`scraper/graph/links.py`](scraper/graph/links.py)) come from the Phase 1 links
+table: 1,898 links from a recipe page to another recipe or to a Wikibooks ingredient page, each with the
+chunk holding the link text as evidence, rebuilt when a page gets a new version. They are what answers
+h05 and h07: 8 Desserts in 1 Pan -LINKS_TO-> Homemade Mixed Spice -USES-> allspice, cinnamon, nutmeg, and
+Apple Pie I -LINKS_TO-> Apple Pie II -USES-> 4 McIntosh apples. Without them, neither page is reachable
+from the question's recipe (both GraphRAG systems answer h07; RAG does not).
+
+```bash
+docker compose exec api python -m scraper.evaluation compare     # about 25 min: 4 x 30 answers + judge
+```
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -1073,7 +1171,8 @@ ui/                       web UI (React + TypeScript + Vite): src/pages (Login, 
 scraper/worker/           Celery app, crawl task, per-worker context and heartbeats; ai_tasks.py: model jobs
 scraper/rag/              Phase 2 retrieval: chunking.py (two chunking schemes), store.py (chunks and vectors in
                           PostgreSQL), indexing.py (chunk + embed one version), vector.py, keyword.py,
-                          query.py (question vector via an ai-worker job), hybrid.py (RRF fusion),
+                          query.py (question vector via an ai-worker job), hybrid.py (RRF fusion), rerank.py
+                          (cross-encoder re-ranking),
                           answer.py (prompt, citation check, refusal), asks.py (stored questions, answer job)
 scraper/evaluation.py     Phase 2 evaluation: Recall@5, answers graded by rules + LLM judge, reports
 scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity keys, extraction check),
