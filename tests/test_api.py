@@ -501,3 +501,10 @@ def test_openapi_documents_roles(api):
     assert "OAuth2PasswordBearer" in spec["components"]["securitySchemes"]
     assert "security" not in spec["paths"]["/health"]["get"]
     assert "security" in spec["paths"]["/documents"]["get"]
+
+
+def test_a_question_asks_for_reranking_or_takes_the_default(api, monkeypatch):
+    monkeypatch.setattr("scraper.api.routes.ask.publish", lambda ask_id: None)
+    off = api.post("/ask?wait=0", json={"question": "What is hummus?", "rerank": False}, headers=api.viewer)
+    on = api.post("/ask?wait=0", json={"question": "What is hummus?", "rerank": True}, headers=api.viewer)
+    assert (off.json()["rerank"], on.json()["rerank"]) == (False, True)

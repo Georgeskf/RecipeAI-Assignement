@@ -19,12 +19,13 @@ from collections.abc import Sequence
 
 from sqlalchemy.engine import Engine
 
-from ..ai import ChatModel, EmbeddingModel
+from ..ai import ChatModel, EmbeddingModel, Reranker
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..rag.answer import REFUSAL, Answer, Citation, _excerpt, _source_row, checked_answer
-from ..rag.hybrid import HybridHit, hybrid_search
+from ..rag.hybrid import HybridHit
 from ..rag.query import normalize
+from ..rag.rerank import search_for_answer
 from .retrieve import Fact, Retrieved, retrieve
 
 PASSAGES = 3
@@ -79,12 +80,15 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def ask_graph(question: str, *, engine: Engine, cache: ModelCache, chat: ChatModel, embedder: EmbeddingModel,
-              site: str | None = None, scheme: str = "sections", k: int = 6) -> tuple[Answer, Retrieved]:
-    """The whole GraphRAG answer for one question: hybrid search (to choose between recipes of one name,
-    and for the passages), the graph facts ranked with the question's vector, the cited answer."""
+              site: str | None = None, scheme: str = "sections", k: int = 6, reranker: Reranker | None = None,
+              candidates: int = 30) -> tuple[Answer, Retrieved]:
+    """The whole GraphRAG answer for one question: hybrid search, re-ranked when a re-ranker is given (to
+    choose between recipes of one name, and for the passages), the graph facts ranked with the question's
+    vector, the cited answer."""
     vector = cache.embed(embedder, [normalize(question)], kind="query")[0]
-    hits = hybrid_search(question, scheme=scheme, sites=[site] if site else None, k=k, engine=engine,
-                         model=embedder.name, vector_of=lambda q: vector)
+    hits = search_for_answer(question, k=k, reranker=reranker, candidates=candidates, scheme=scheme,
+                             sites=[site] if site else None, engine=engine, model=embedder.name,
+                             vector_of=lambda q: vector)
     found = retrieve(question, engine=engine, hit_documents=[h.document_id for h in hits],
                      similarity=lambda sentences: [_cosine(vector, v) for v in
                                                    cache.embed(embedder, sentences, kind="document")])

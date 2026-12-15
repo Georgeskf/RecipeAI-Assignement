@@ -27,8 +27,9 @@ COPY scraper ./scraper
 COPY testserver ./testserver
 COPY scripts ./scripts
 
-# Do not run as root inside the container.
-RUN useradd --create-home --uid 1000 app && chown -R app /app
+# Do not run as root inside the container. /models: the re-ranker's files, a volume shared with the
+# ai-worker (another user), so writable by both.
+RUN useradd --create-home --uid 1000 app && mkdir -p /models && chmod 1777 /models && chown -R app /app
 USER app
 
 EXPOSE 8000
@@ -50,8 +51,8 @@ RUN pip install -r requirements.txt
 COPY config ./config
 COPY scraper ./scraper
 
-# The image's non-root user
-RUN chown -R pwuser /app
+# The image's non-root user (/models: the re-ranker's files, a volume shared with the api)
+RUN mkdir -p /models && chmod 1777 /models && chown -R pwuser /app
 USER pwuser
 
 CMD ["sh", "-c", "exec celery -A scraper.worker.celery_app worker -Q crawl,maintenance --concurrency=${WORKER_CONCURRENCY:-1} -n worker@%h --loglevel=${LOG_LEVEL:-INFO}"]

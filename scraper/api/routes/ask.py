@@ -36,7 +36,8 @@ def wait_for_answer(ask_id: str, seconds: float) -> None:
 def _out(row) -> schemas.AskOut:
     return schemas.AskOut(
         id=row.id, status=row.status, question=row.question, mode=row.mode, site=row.site_id,
-        scheme=row.scheme, k=row.k, answer=row.answer, refused=row.refused, citations=row.citations or [],
+        scheme=row.scheme, k=row.k, rerank=bool(row.rerank), answer=row.answer, refused=row.refused,
+        citations=row.citations or [],
         sources=row.sources or [],
         dropped_citations=row.dropped_citations or 0, model=row.model, prompt_version=row.prompt_version,
         input_tokens=row.input_tokens or 0, output_tokens=row.output_tokens or 0, seconds=row.seconds or 0.0,
@@ -59,8 +60,9 @@ def ask(body: schemas.AskIn, engine: DB, response: Response, user: Annotated[Cur
 
     200 with the answer if it is ready within `wait` seconds, otherwise 202 with the id."""
     s, store = get_settings(), AskStore(engine)
+    rerank = (s.ask_rerank if body.rerank is None else body.rerank) and bool(s.rerank_model)
     ask_id = store.create(body.question, mode=body.mode, site=body.site, scheme=body.scheme,
-                          k=body.k or s.ask_k, username=user.username)
+                          k=body.k or s.ask_k, rerank=rerank, username=user.username)
     publish(ask_id)
     wait_for_answer(ask_id, s.ask_wait_s if wait is None else wait)
     row = store.get(ask_id)

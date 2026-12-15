@@ -373,6 +373,7 @@ class AskRow(Base):
     site_id: Mapped[str | None] = mapped_column(String(64))
     scheme: Mapped[str] = mapped_column(String(32), default="sections")
     k: Mapped[int] = mapped_column(Integer, default=6)
+    rerank: Mapped[bool] = mapped_column(Boolean, default=False)              # cross-encoder (Task 12)
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)  # queued..failed
     answer: Mapped[str | None] = mapped_column(Text)
     refused: Mapped[bool | None] = mapped_column(Boolean)

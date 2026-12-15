@@ -39,6 +39,11 @@ x-app-env: &app-env
   QUERY_EMBED_TIMEOUT_S: ${QUERY_EMBED_TIMEOUT_S:-20}
   ASK_K: ${ASK_K:-6}
   ASK_WAIT_S: ${ASK_WAIT_S:-60}
+  # Task 12 bonus: re-ranking with a cross-encoder (downloaded once into the model-cache volume)
+  RERANK_MODEL: ${RERANK_MODEL-Xenova/ms-marco-MiniLM-L-6-v2}
+  RERANK_CANDIDATES: ${RERANK_CANDIDATES:-30}
+  ASK_RERANK: ${ASK_RERANK:-true}
+  RERANK_CACHE_DIR: /models
 
 x-app-image: &app-image
   build: { context: ., dockerfile: docker/Dockerfile, target: app }
@@ -99,7 +104,8 @@ services:
     <<: *app-image
     environment: *app-env
     ports: ["8000:8000"]      # http://localhost:8000/health and /docs
-    volumes: ["./eval:/app/eval"]   # Phase 2 evaluation: questions in, results out (python -m scraper.eval)
+    volumes: ["./eval:/app/eval",    # Phase 2 evaluation: questions in, results out (python -m scraper.eval)
+              "model-cache:/models"]  # the re-ranker's model files (the evaluation runs here)
     extra_hosts: &ollama-host ["host.docker.internal:host-gateway"]   # Ollama on the host (also on Linux)
     depends_on: &depends-on-infra
       postgres: { condition: service_healthy }
@@ -146,6 +152,7 @@ services:
     environment:
       <<: *app-env
       WORKER_KIND: ai
+    volumes: ["model-cache:/models"]  # the re-ranker's model files, downloaded on first use
     command: ["sh", "-c", "exec celery -A scraper.worker.celery_app worker -Q ai --concurrency=${AI_CONCURRENCY:-2} -n ai@%h --loglevel=${LOG_LEVEL:-INFO}"]
     extra_hosts: *ollama-host
     depends_on: *depends-on-infra
@@ -196,6 +203,7 @@ services:
 
 # Named differently from the earlier RecipeAI project (pgdata, ...) so the two never share data.
 volumes:
+  model-cache:                # Phase 2: re-ranker model files (Hugging Face), so they download once
   postgres-data:
   redis-data:
   rabbitmq-data:

@@ -33,7 +33,7 @@ import socket
 
 import redis
 
-from ..ai import ModelError, get_chat_model, get_embedding_model
+from ..ai import ModelError, get_chat_model, get_embedding_model, get_reranker
 from ..ai.cache import ModelCache
 from ..ai.prompts import load_prompt
 from ..backoff import backoff_delay
@@ -169,7 +169,8 @@ def answer(self, ask_id: str) -> dict:
     s, store = get_settings(), AskStore()
     try:
         result = run_ask(ask_id, store=store, cache=ModelCache(), chat=get_chat_model(s),
-                         embedder=get_embedding_model(s))
+                         embedder=get_embedding_model(s), reranker=get_reranker(s),
+                         candidates=s.rerank_candidates)
     except ModelError as exc:
         if exc.retryable and self.request.retries < MAX_RETRIES:
             retry_model_error(self, exc)
