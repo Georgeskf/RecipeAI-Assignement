@@ -331,6 +331,70 @@ class AskOut(BaseModel):
     finished_at: datetime | None = None
 
 
+# ------------------------------------------------------------------ knowledge graph (Phase 2, Task 11)
+
+
+class GraphNode(BaseModel):
+    id: int
+    type: str = Field(examples=["Ingredient"])
+    name: str = Field(examples=["utazi"])
+    page_id: int | None = Field(None, description="Recipe nodes: the page the recipe is on")
+    site: str | None = None
+
+
+class GraphNodeHit(GraphNode):
+    degree: int = Field(description="edges, both ways")
+
+
+class GraphEvidence(BaseModel):
+    quote: str = Field(description="what the page says")
+    url: str
+    version: int
+    document_id: int = Field(description="open it with GET /documents/{id}")
+    chunk_id: int
+
+
+class GraphNodeDetail(GraphNode):
+    key: str = Field(description="identity: the page URL (Recipe) or the normalized name")
+    properties: dict[str, Any] = {}
+    aliases: list[str] = []
+    edges_out: int
+    edges_in: int
+    document_id: int | None = Field(None, description="Recipe nodes: the current version of the page")
+    evidence: list[GraphEvidence] = Field([], description="pages the node was found on (one row per page)")
+
+
+class GraphNeighborNode(GraphNode):
+    depth: int = Field(description="edges from the center node")
+
+
+class GraphEdge(BaseModel):
+    id: int
+    source: int
+    target: int
+    type: str = Field(examples=["USES"])
+    properties: dict[str, Any] = {}
+    n_evidence: int = Field(description="chunks the edge was extracted from")
+    evidence: GraphEvidence | None = Field(None, description="the latest of them")
+
+
+class GraphNeighbors(BaseModel):
+    center: int
+    depth: int
+    reached: int = Field(description="nodes within `depth` edges")
+    truncated: bool = Field(description="more nodes were reached than `limit`; the closest are returned")
+    nodes: list[GraphNeighborNode]
+    edges: list[GraphEdge]
+
+
+class GraphStats(BaseModel):
+    nodes: dict[str, int]
+    edges: dict[str, int]
+    aliases: int
+    evidence: int
+    merges: int
+
+
 # ------------------------------------------------------------------ dead-letter queue and system
 
 class DeadLetter(BaseModel):
