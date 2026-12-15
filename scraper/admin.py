@@ -177,7 +177,9 @@ def rag_ask(question: str, site: str | None, k: int | None, timeout_s: float = 3
     from .settings import get_settings
 
     store = AskStore()
-    ask_id = store.create(question, mode=mode, site=site, k=k or get_settings().ask_k, username="admin-cli")
+    s = get_settings()
+    ask_id = store.create(question, mode=mode, site=site, k=k or s.ask_k,
+                          rerank=s.ask_rerank and bool(s.rerank_model), username="admin-cli")
     publish(ask_id)
     print(f"question {ask_id} queued for an ai-worker...")
     wait_for_answer(ask_id, timeout_s)
@@ -264,14 +266,17 @@ def graph_links() -> None:
 
 
 def graph_ask(question: str, site: str | None, show: int) -> None:
-    from .ai import get_chat_model, get_embedding_model
+    from .ai import get_chat_model, get_embedding_model, get_reranker
     from .ai.cache import ModelCache
     from .db.session import get_engine
     from .graph.answer import ask_graph
     from .settings import get_settings
 
+    s = get_settings()
     answer, found = ask_graph(question, engine=get_engine(), cache=ModelCache(), chat=get_chat_model(),
-                              embedder=get_embedding_model(), site=site, k=get_settings().ask_k)
+                              embedder=get_embedding_model(), site=site, k=s.ask_k,
+                              reranker=get_reranker(s) if s.ask_rerank else None,
+                              candidates=s.rerank_candidates)
     print("recipes named:", ", ".join(r.name for r in found.recipes) or "-",
           "| mentioned:", ", ".join(m.name for m in found.mentioned) or "-",
           f"| {found.edges_walked} edges walked, {len(found.facts)} facts")

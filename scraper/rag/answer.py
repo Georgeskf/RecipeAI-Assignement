@@ -109,7 +109,7 @@ def parse_reply(text: str) -> tuple[str, bool, list[int]]:
 def _source_row(n: int, h: HybridHit) -> dict:
     return {"n": n, "chunk_id": h.chunk_id, "document_id": h.document_id, "url": h.url, "version": h.version,
             "heading_path": h.heading_path, "score": h.score, "keyword_rank": h.keyword_rank,
-            "vector_rank": h.vector_rank}
+            "vector_rank": h.vector_rank, "rerank_score": h.rerank_score}
 
 
 def answer_question(question: str, hits: Sequence[HybridHit], *, chat: ChatModel,

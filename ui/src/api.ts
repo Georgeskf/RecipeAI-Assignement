@@ -255,6 +255,7 @@ export interface AskSource {
   score: number;
   keyword_rank: number | null;
   vector_rank: number | null;
+  rerank_score: number | null;
   text: string | null;
   quote: string | null;
   hops: number | null;
@@ -268,6 +269,7 @@ export interface Ask {
   question: string;
   mode: AskMode;
   site: string | null;
+  rerank: boolean;
   answer: string | null;
   refused: boolean | null;
   citations: Citation[];

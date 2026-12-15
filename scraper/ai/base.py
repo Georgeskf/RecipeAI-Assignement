@@ -59,3 +59,13 @@ class EmbeddingModel(Protocol):
     def embed(self, texts: list[str], *, kind: EmbedKind = "document") -> Embeddings:
         """One vector of length `dim` per text, in the same order."""
         ...
+
+
+class Reranker(Protocol):
+    """A cross-encoder: reads the question and a passage together and scores how well the passage answers
+    it (higher is better). Slower than comparing two vectors, so it only re-orders a short list."""
+    name: str
+
+    def scores(self, query: str, passages: list[str]) -> list[float]:
+        """One score per passage, in the same order."""
+        ...

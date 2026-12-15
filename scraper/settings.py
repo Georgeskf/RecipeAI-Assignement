@@ -76,6 +76,13 @@ class Settings:
     # Answers (Task 5): chunks given to the LLM, and how long POST /ask waits before answering 202
     ask_k: int = field(default_factory=lambda: int(_env("ASK_K", "6")))
     ask_wait_s: float = field(default_factory=lambda: float(_env("ASK_WAIT_S", "60")))
+    # Re-ranking (Task 12 bonus): hybrid search's best RERANK_CANDIDATES chunks are re-ordered by a
+    # cross-encoder before the best k go to the LLM. ASK_RERANK: the default for a question.
+    rerank_model: str = field(default_factory=lambda: _env("RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2"))
+    rerank_cache_dir: str = field(default_factory=lambda: _env("RERANK_CACHE_DIR", ""))
+    rerank_candidates: int = field(default_factory=lambda: int(_env("RERANK_CANDIDATES", "30")))
+    ask_rerank: bool = field(
+        default_factory=lambda: _env("ASK_RERANK", "true").lower() in ("1", "true", "yes"))
 
     @property
     def user_agent(self) -> str:

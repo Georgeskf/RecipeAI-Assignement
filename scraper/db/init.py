@@ -54,6 +54,8 @@ UPGRADES = [
     # Phase 2, Task 9: name vectors of the graph nodes (entity resolution; kg_merge is new: create_all)
     f"ALTER TABLE kg_node ADD COLUMN IF NOT EXISTS embedding vector({EMBED_DIM})",
     "ALTER TABLE kg_node ADD COLUMN IF NOT EXISTS embed_model varchar(128)",
+    # Phase 2, Task 12: was the question's search re-ranked by the cross-encoder
+    "ALTER TABLE asks ADD COLUMN IF NOT EXISTS rerank boolean NOT NULL DEFAULT false",
 ]
 
 

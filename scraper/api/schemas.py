@@ -272,6 +272,8 @@ class AskIn(BaseModel):
     mode: Literal["rag", "graph"] = Field(
         "rag", description="rag: chunks from hybrid search; graph: knowledge graph facts + the best passages")
     site: str | None = Field(None, description="only sources from this site")
+    rerank: bool | None = Field(None, description="re-order hybrid search's best 30 chunks with the "
+                                                  "cross-encoder (default: ASK_RERANK)")
     scheme: Literal["sections", "windows"] = "sections"
     k: int | None = Field(None, ge=1, le=20, description="chunks given to the LLM (default ASK_K)")
 
@@ -299,6 +301,7 @@ class Source(BaseModel):
     score: float
     keyword_rank: int | None = None
     vector_rank: int | None = None
+    rerank_score: float | None = Field(None, description="cross-encoder score, when re-ranked")
     text: str | None = Field(None, description="fact: the sentence ('Apple Pie II uses 4 McIntosh apples')")
     quote: str | None = Field(None, description="fact: what the page says")
     hops: int | None = Field(None, description="fact: edges from the recipe the question names")
@@ -314,6 +317,7 @@ class AskOut(BaseModel):
     site: str | None
     scheme: str
     k: int
+    rerank: bool = Field(False, description="hybrid search re-ranked by the cross-encoder")
     answer: str | None = Field(None, description="with [n] markers pointing to the citations")
     refused: bool | None = Field(None, description="true when the sources do not contain the answer")
     citations: list[Citation] = []

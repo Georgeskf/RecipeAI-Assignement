@@ -51,6 +51,7 @@ class HybridHit:
     keyword_score: float | None = None   # ts_rank_cd
     vector_rank: int | None = None
     vector_score: float | None = None    # cosine similarity
+    rerank_score: float | None = None    # cross-encoder score, when re-ranked (Task 12)
 
 
 def rrf(keyword: list[Hit], vector: list[Hit], k: int = RRF_K) -> list[HybridHit]:
