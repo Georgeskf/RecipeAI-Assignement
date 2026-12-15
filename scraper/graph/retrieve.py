@@ -70,7 +70,7 @@ class Fact:
     hops: int
     score: float = 0.0
     edge_id: int | None = None
-    node_id: int | None = None
+    node_id: int | None = None      # the node the fact is about (an edge's source), to show it in the graph
 
 
 @dataclass
@@ -261,7 +261,7 @@ def retrieve(question: str, *, engine: Engine | None = None, hit_documents: list
         score = (2.0 if hop == 1 else 1.0) + MENTION_WEIGHT * about_named + (0.5 if e.properties else 0.0)
         facts.append(Fact(edge_sentence(e.type, e.sname, e.tname, e.properties), e.quote, e.chunk_id,
                           e.document_id, e.url, e.version, e.heading_path, e.source_url, hop, score,
-                          edge_id=e.id))
+                          edge_id=e.id, node_id=e.sid))
     for p in props:
         hop = reached.get(p.id, hops)
         score = (2.5 if hop <= 1 else 1.5) + MENTION_WEIGHT * (p.id in named)
