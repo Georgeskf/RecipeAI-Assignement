@@ -21,3 +21,8 @@ exports/
 # Web UI
 ui/node_modules/
 ui/dist/
+
+# Phase 2 deliverables kept out of Git: database dump, demo video (large), report source (only the PDF)
+dumps/
+docs/video/
+docs/report-source/
