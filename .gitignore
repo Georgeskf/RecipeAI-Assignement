@@ -22,7 +22,7 @@ exports/
 ui/node_modules/
 ui/dist/
 
-# Phase 2 deliverables kept out of Git: database dump, demo video (large), report source (only the PDF)
+# Kept out of Git: the database dump (large), the video's build files, the report source
 dumps/
-docs/video/
+docs/video/build/
 docs/report-source/

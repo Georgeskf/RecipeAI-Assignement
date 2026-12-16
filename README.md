@@ -6,8 +6,8 @@ data through an authenticated API and a web UI.
 
 **Theme:** cooking recipes.
 
-**Report:** [docs/report.pdf](docs/report.pdf) (sites, architecture, the life of a URL, worker-crash sequence,
-data model, technology choices, fault tolerance and benchmark, compliance).
+**Report (Phase 1 and Phase 2):** [docs/report.pdf](docs/report.pdf). **Demo video:**
+[docs/video/recipeai-demo.mp4](docs/video/recipeai-demo.mp4) (3 minutes, captions, Phase 1 and Phase 2).
 
 | Task | Status |
 |---|---|
@@ -25,6 +25,8 @@ The Phase 1 submission is kept unchanged under the Git tag [`phase-1`](../../tre
 **Track: Track 1, GraphRAG.** Entities and relationships are extracted with an LLM, stored as a graph in
 PostgreSQL, and graph traversal is combined with vector search to answer multi-hop questions.
 
+The report [docs/report.pdf](docs/report.pdf) covers both phases. All deliverables: [below](#phase-2-deliverables).
+
 | Task | Status |
 |---|---|
 | 1. Setup: pgvector, one interface for all model calls, model job queue, cache, cost tracking | ✅ done |
@@ -39,7 +41,7 @@ PostgreSQL, and graph traversal is combined with vector search to answer multi-h
 | 10. Graph retrieval and GraphRAG answers (`POST /ask` with `mode: graph`) | ✅ done |
 | 11. UI: Ask page (RAG / GraphRAG / both), graph view (Cytoscape.js), `GET /graph/nodes/{id}/neighbors` | ✅ done |
 | 12. RAG vs GraphRAG comparison, bonuses: re-ranking (cross-encoder), link-table edges | ✅ done |
-| 13. Report and deliverables | planned |
+| 13. Report and deliverables | ✅ done |
 
 ## The three sites
 
@@ -1079,6 +1081,32 @@ from the question's recipe (both GraphRAG systems answer h07; RAG does not).
 docker compose exec api python -m scraper.evaluation compare     # about 25 min: 4 x 30 answers + judge
 ```
 
+## Phase 2 deliverables
+
+| Deliverable | Where |
+|---|---|
+| Report (Phase 1 and Phase 2) | [`docs/report.pdf`](docs/report.pdf); the Phase 1 report as submitted is kept under the tag [`phase-1`](../../tree/phase-1) |
+| Evaluation | [`eval/questions.json`](eval/questions.json) (30 questions), [`eval/results/`](eval/results/): `summary.md`, `hand_check.md`, `comparison.md`, `comparison_hand_check.md`, the raw runs as JSON |
+| Ontology | [`graph/ontology.md`](graph/ontology.md); entity resolution checked by hand: [`graph/merges.md`](graph/merges.md) |
+| Prompt templates | [`scraper/ai/prompts/`](scraper/ai/prompts/): `answer.txt`, `graph_answer.txt`, `extract.txt`, `resolve.txt`, `judge.txt`, `ai_check.txt` |
+| Database dump | made by [`scripts/dump_db.sh`](scripts/dump_db.sh); submitted with the assignment (268 MB, not in Git) |
+| Demo video | [`docs/video/recipeai-demo.mp4`](docs/video/recipeai-demo.mp4): Phase 1 and Phase 2, with captions, about 3 minutes |
+
+**Database dump.** Every table (pages, versions, chunks with their vectors, the knowledge graph, questions,
+model cache), in PostgreSQL's custom format; the login accounts are left out.
+
+```bash
+sh scripts/dump_db.sh                     # -> dumps/recipeai-phase2.dump
+# restore into a fresh `docker compose up -d` (the postgres image has pgvector):
+docker compose exec -T postgres pg_restore -U scraper -d scraper --clean --if-exists --no-owner \
+    < dumps/recipeai-phase2.dump
+```
+
+**Demo video** ([`docs/video/recipeai-demo.mp4`](docs/video/recipeai-demo.mp4)). Phase 1: the dashboard, an
+admin starting a crawl of the local test site, the dead-letter queue, search, a document and its versions, the
+API docs. Phase 2: a RAG answer with citations, a multi-hop question answered by RAG and GraphRAG side by side,
+the graph view, a refusal, the results.
+
 ## Configuration
 
 All settings come from environment variables (`scraper/settings.py`). `docker-compose.yml`
@@ -1160,7 +1188,8 @@ scraper/control.py        start a crawl, retry a dead letter, queue length, acti
 scraper/admin.py          admin command line
 scraper/autoscaler.py     bonus: scale workers on queue length
 testserver/               local test site: benchmark pages and failures on demand
-scripts/                  kill-worker demo, scaling benchmark, sample export, UI browser check
+scripts/                  kill-worker demo, scaling benchmark, sample export, UI browser check; Phase 2:
+                          database dump
 sample-data/              exported documents (deliverable)
 scraper/auth.py           API accounts: scrypt password hashes, JWT tokens, roles
 scraper/search.py         full-text search (PostgreSQL tsvector + GIN index), safe snippets
@@ -1182,6 +1211,7 @@ scraper/graph/            Phase 2 knowledge graph: ontology.py (types, identity 
                           view.py (node search, neighbors for the API and the graph view)
 graph/ontology.md         the ontology: node and edge types, identity rules, provenance, trial on real chunks
 graph/merges.md           entity resolution: 20 merges checked by hand
+docs/                     report.pdf (Phase 1 and Phase 2), images, video/recipeai-demo.mp4
 eval/                     questions.json (30 questions with references), results/ (summary, hand check, raw run)
 scraper/ai/               Phase 2 model interface: base.py (interface), ollama.py, fake.py (tests), factory.py,
                           cache.py (content-hash cache + cost), prompts.py and prompts/ (prompt templates)
