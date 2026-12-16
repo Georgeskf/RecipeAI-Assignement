@@ -7,7 +7,7 @@ data through an authenticated API and a web UI.
 **Theme:** cooking recipes.
 
 **Report (Phase 1 and Phase 2):** [docs/report.pdf](docs/report.pdf). **Demo video:**
-[docs/video/recipeai-demo.mp4](docs/video/recipeai-demo.mp4) (3 minutes, captions, Phase 1 and Phase 2).
+[docs/video/recipeai-demo.mp4](docs/video/recipeai-demo.mp4) (4 minutes, captions, Phase 1 and Phase 2).
 
 | Task | Status |
 |---|---|
@@ -1090,7 +1090,7 @@ docker compose exec api python -m scraper.evaluation compare     # about 25 min:
 | Ontology | [`graph/ontology.md`](graph/ontology.md); entity resolution checked by hand: [`graph/merges.md`](graph/merges.md) |
 | Prompt templates | [`scraper/ai/prompts/`](scraper/ai/prompts/): `answer.txt`, `graph_answer.txt`, `extract.txt`, `resolve.txt`, `judge.txt`, `ai_check.txt` |
 | Database dump | made by [`scripts/dump_db.sh`](scripts/dump_db.sh); submitted with the assignment (268 MB, not in Git) |
-| Demo video | [`docs/video/recipeai-demo.mp4`](docs/video/recipeai-demo.mp4): Phase 1 and Phase 2, with captions, about 3 minutes |
+| Demo video | [`docs/video/recipeai-demo.mp4`](docs/video/recipeai-demo.mp4): Phase 1 and Phase 2, with captions, about 4 minutes |
 
 **Database dump.** Every table (pages, versions, chunks with their vectors, the knowledge graph, questions,
 model cache), in PostgreSQL's custom format; the login accounts are left out.
@@ -1104,8 +1104,9 @@ docker compose exec -T postgres pg_restore -U scraper -d scraper --clean --if-ex
 
 **Demo video** ([`docs/video/recipeai-demo.mp4`](docs/video/recipeai-demo.mp4)). Phase 1: the dashboard, an
 admin starting a crawl of the local test site, the dead-letter queue, search, a document and its versions, the
-API docs. Phase 2: a RAG answer with citations, a multi-hop question answered by RAG and GraphRAG side by side,
-the graph view, a refusal, the results.
+API docs. Phase 2: a single-fact and a multi-source question with citations, a multi-hop question answered by
+RAG and GraphRAG side by side, the graph view, a refusal, a changed page updating the answer (local test page
+edited, re-crawled, re-indexed, answered again), the evaluation results.
 
 ## Configuration
 
