@@ -403,9 +403,9 @@ class GraphStats(BaseModel):
 
 class DeadLetter(BaseModel):
     id: int
-    job: Literal["crawl", "index", "answer"] = "crawl"   # Phase 2 model jobs: index a version, answer
+    job: Literal["crawl", "index", "answer", "extract"] = "crawl"   # Phase 2: index, answer, extract
     crawl_id: str | None                          # crawl jobs
-    document_id: int | None = None                # index jobs: the document version
+    document_id: int | None = None                # index and extract jobs: the document version
     ask_id: str | None = None                     # answer jobs: the question
     site: str
     url: str
@@ -428,7 +428,7 @@ class DeadLetterList(BaseModel):
 class Retried(BaseModel):
     id: int
     status: Literal["retried"]
-    job: Literal["crawl", "index", "answer"] = "crawl"
+    job: Literal["crawl", "index", "answer", "extract"] = "crawl"
     crawl_id: str | None
     url: str
 

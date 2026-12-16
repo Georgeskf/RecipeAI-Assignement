@@ -21,3 +21,8 @@ exports/
 # Web UI
 ui/node_modules/
 ui/dist/
+
+# Kept out of Git: the database dump (large), the video's build files, the report source
+dumps/
+docs/video/build/
+docs/report-source/

@@ -35,7 +35,7 @@ def list_dead_letters(
     status_: Literal["failed", "retried", "all"] = Query("failed", alias="status"),
     site: str | None = None,
     crawl_id: str | None = None,
-    job: Literal["crawl", "index", "answer"] | None = None,
+    job: Literal["crawl", "index", "answer", "extract"] | None = None,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> schemas.DeadLetterList:

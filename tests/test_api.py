@@ -468,6 +468,20 @@ def test_failed_index_jobs_share_the_dead_letter_queue(api, db_engine, monkeypat
     assert queued == [api.ids["hummus_v2"]]                     # back to the ai-workers
 
 
+def test_failed_extract_jobs_are_listed_and_retried(api, db_engine, monkeypatch):
+    from scraper.jobs import CrawlStore
+    queued = []
+    monkeypatch.setattr("scraper.worker.ai_tasks.publish_extract_jobs", queued.extend)
+    CrawlStore(db_engine).model_job_failed("extract", api.ids["hummus_v2"], "model never stopped", attempts=5)
+    r = api.get("/dlq", headers=api.admin)
+    assert r.status_code == 200                                  # an extract job does not break the list
+    items = api.get("/dlq?job=extract", headers=api.admin).json()["items"]
+    assert len(items) == 1 and items[0]["job"] == "extract" and items[0]["document_id"] == api.ids["hummus_v2"]
+    r = api.post(f"/dlq/{items[0]['id']}/retry", headers=api.admin)
+    assert r.status_code == 200 and r.json()["job"] == "extract"
+    assert queued == [api.ids["hummus_v2"]]
+
+
 def test_sites_and_stats(api, monkeypatch):
     monkeypatch.setattr(control, "queue_length", lambda: 7)
     monkeypatch.setattr(control, "active_workers", lambda: [{"hostname": "w1", "jobs_done": 3,
