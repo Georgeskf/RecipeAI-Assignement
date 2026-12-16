@@ -5,7 +5,7 @@
 // wait=0, puts the question ids in the URL (?ask=id1,id2, so an answer can be reloaded or shared), and
 // polls GET /ask/{id} until every answer is done.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { Ask as AskRow, AskMode } from "../api";
 import { useAuth } from "../auth";
@@ -32,6 +32,7 @@ export default function Ask() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const [finished, setFinished] = useState(false);
+  const filled = useRef(false); // the form was filled from a loaded answer once
 
   const asks = usePoll(
     () => Promise.all(ids.map((id) => get<AskRow>(`/ask/${id}`))),
@@ -45,8 +46,11 @@ export default function Ask() {
     if (rows?.length && rows.every((a) => a.status === "done" || a.status === "failed")) setFinished(true);
   }, [rows]);
   useEffect(() => {
-    // a reloaded or shared answer: show its question in the form
-    if (rows?.length && !question) {
+    // a reloaded or shared answer: show its question in the form, once only,
+    // so the box can be emptied to type a new question
+    if (!rows?.length || filled.current) return;
+    filled.current = true;
+    if (!question) {
       setQuestion(rows[0].question);
       setChoice(rows.length > 1 ? "both" : rows[0].mode);
       setSite(rows[0].site ?? "");
